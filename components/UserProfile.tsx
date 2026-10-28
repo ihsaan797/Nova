@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { User, UserRole, UserRightsConfig } from '../types';
 import { Key, Save, Check, AlertCircle, Loader2, User as UserIcon, Shield, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { supabase } from '../services/supabaseClient';
-import { getUserEffectiveRights, USER_RIGHTS_DEFINITIONS } from '../services/permissions';
+import { getUserEffectiveRights, USER_RIGHTS_DEFINITIONS, getUserDisplayTitle } from '../services/permissions';
 
 interface UserProfileProps {
   user: User;
@@ -91,8 +91,11 @@ export const UserProfile: React.FC<UserProfileProps> = ({ user, rightsConfig, on
                   <Shield size={16} />
                 </div>
                 <div>
-                  <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Role</p>
-                  <p className="text-sm font-medium text-gray-700">{user.role}</p>
+                  <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Designation / Role</p>
+                  <p className="text-sm font-semibold text-gray-800">{getUserDisplayTitle(user, rightsConfig)}</p>
+                  {user.title && user.title !== user.role && (
+                    <p className="text-xs text-gray-400">System Role: {user.role}</p>
+                  )}
                 </div>
               </div>
               <div className="flex items-center gap-3 text-left">

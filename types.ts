@@ -37,7 +37,7 @@ export interface ChartDataPoint {
   fill?: string;
 }
 
-export type UserRole = 'Front Office Manager' | 'Asst. FOM' | 'Senior GSA' | 'GSA' | 'Management' | 'Admin';
+export type UserRole = 'Front Office Manager' | 'Asst. FOM' | 'FO Executive' | 'GSA' | 'Management' | 'Admin' | 'Executive' | 'Senior GSA';
 
 export type UserRightKey = 
   // View / Module Rights
@@ -73,6 +73,8 @@ export interface UserRightDefinition {
 
 export interface UserRightsConfig {
   rolePermissions: Record<UserRole, UserRightKey[]>;
+  roleLabels?: Partial<Record<UserRole, string>>;
+  userTitles?: Record<string, string>;
   userOverrides: Record<string, {
     useCustom: boolean;
     grantedRights: UserRightKey[];
@@ -84,6 +86,7 @@ export interface User {
   username: string;
   name: string;
   role: UserRole;
+  title?: string; // Customizable job title or designation (e.g. "FO Executive", "Night Auditor", "VIP Guest Experience Lead")
   initials: string;
   color: string;
   password?: string;

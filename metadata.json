@@ -1,5 +1,8 @@
 {
   "name": "The HUB | Nova Maldives",
   "description": "A comprehensive shift management dashboard for Guest Service Agents at Nova Maldives, featuring interactive checklists, performance analytics, and AI-powered handover summaries.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { User, UserRole, UserRightKey, UserRightsConfig, UserRightDefinition } from '../types';
 import { 
   Plus, 
@@ -27,14 +27,19 @@ import {
   Sparkles,
   Layers,
   Settings as SettingsIcon,
-  Crown
+  Crown,
+  Tag,
+  BadgeCheck
 } from 'lucide-react';
 import { 
   USER_RIGHTS_DEFINITIONS, 
   DEFAULT_ROLE_PERMISSIONS, 
+  DEFAULT_ROLE_LABELS,
   ALL_RIGHT_KEYS, 
   hasUserRight, 
-  getUserEffectiveRights 
+  getUserEffectiveRights,
+  getEffectiveRoleTitle,
+  getUserDisplayTitle
 } from '../services/permissions';
 
 interface UserManagementProps {
@@ -56,7 +61,7 @@ export const UserManagement: React.FC<UserManagementProps> = ({
   onDeleteUser,
   onSaveRightsConfig
 }) => {
-  const [activeTab, setActiveTab] = useState<'users' | 'matrix' | 'audit'>('users');
+  const [activeTab, setActiveTab] = useState<'users' | 'titles' | 'matrix' | 'audit'>('users');
   const [isAdding, setIsAdding] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -78,11 +83,71 @@ export const UserManagement: React.FC<UserManagementProps> = ({
   });
   const [isSavingMatrix, setIsSavingMatrix] = useState<boolean>(false);
   const [matrixSaveSuccess, setMatrixSaveSuccess] = useState<boolean>(false);
+
+  // Role Names / Titles Customization State
+  const [roleLabels, setRoleLabels] = useState<Record<UserRole, string>>({
+    ...DEFAULT_ROLE_LABELS,
+    ...(rightsConfig.roleLabels || {})
+  });
+  const [userCustomTitles, setUserCustomTitles] = useState<Record<string, string>>({
+    ...(rightsConfig.userTitles || {})
+  });
+  const [titleSearchTerm, setTitleSearchTerm] = useState('');
+  const [isSavingTitles, setIsSavingTitles] = useState<boolean>(false);
+  const [titlesSaveSuccess, setTitlesSaveSuccess] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (rightsConfig.roleLabels) {
+      setRoleLabels({
+        ...DEFAULT_ROLE_LABELS,
+        ...rightsConfig.roleLabels
+      });
+    }
+    if (rightsConfig.userTitles) {
+      setUserCustomTitles({
+        ...rightsConfig.userTitles
+      });
+    }
+  }, [rightsConfig]);
+
+  const handleSaveRoleTitles = async (overrideUserTitles?: Record<string, string>) => {
+    setIsSavingTitles(true);
+    try {
+      const titlesToPersist = overrideUserTitles || userCustomTitles;
+      const updatedConfig: UserRightsConfig = {
+        ...rightsConfig,
+        roleLabels: { ...roleLabels },
+        userTitles: { ...titlesToPersist }
+      };
+      await onSaveRightsConfig(updatedConfig);
+      setTitlesSaveSuccess(true);
+      setTimeout(() => setTitlesSaveSuccess(false), 3000);
+    } catch (err) {
+      console.error("Failed to save role titles:", err);
+    } finally {
+      setIsSavingTitles(false);
+    }
+  };
+
+  const handleResetRoleLabels = () => {
+    if (confirm("Reset all system role titles back to default resort designations?")) {
+      setRoleLabels({ ...DEFAULT_ROLE_LABELS });
+    }
+  };
+
+  const handleUserCustomTitleChange = (userId: string, username: string, val: string) => {
+    setUserCustomTitles(prev => ({
+      ...prev,
+      [userId]: val,
+      [username]: val
+    }));
+  };
   
   // User Form State
   const [newName, setNewName] = useState('');
   const [newUsername, setNewUsername] = useState('');
   const [newRole, setNewRole] = useState<UserRole>('GSA');
+  const [newTitle, setNewTitle] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [isActive, setIsActive] = useState(true);
 
@@ -95,6 +160,7 @@ export const UserManagement: React.FC<UserManagementProps> = ({
     setNewName(user.name);
     setNewUsername(user.username);
     setNewRole(user.role);
+    setNewTitle(user.title || rightsConfig.userTitles?.[user.id] || rightsConfig.userTitles?.[user.username] || '');
     setNewPassword(user.password || '');
     setIsActive(user.isActive !== false);
     setIsAdding(true);
@@ -105,6 +171,7 @@ export const UserManagement: React.FC<UserManagementProps> = ({
     setNewName('');
     setNewUsername('');
     setNewRole('GSA');
+    setNewTitle('');
     setNewPassword('');
     setIsActive(true);
     setIsAdding(true);
@@ -134,6 +201,7 @@ export const UserManagement: React.FC<UserManagementProps> = ({
           name: newName,
           username: newUsername,
           role: newRole,
+          title: newTitle.trim() || undefined,
           password: newPassword,
           initials: initials,
           isActive: isActive
@@ -153,6 +221,7 @@ export const UserManagement: React.FC<UserManagementProps> = ({
           name: newName,
           username: newUsername,
           role: newRole,
+          title: newTitle.trim() || undefined,
           initials,
           color,
           password: newPassword,
@@ -310,10 +379,17 @@ export const UserManagement: React.FC<UserManagementProps> = ({
         ? currentList.filter(k => k !== key)
         : [...currentList, key];
 
-      return {
+      const updated = {
         ...prev,
         [role]: updatedList
       };
+
+      if (role === 'FO Executive') {
+        updated['Executive'] = updatedList;
+        updated['Senior GSA'] = updatedList;
+      }
+
+      return updated;
     });
   };
 
@@ -321,8 +397,8 @@ export const UserManagement: React.FC<UserManagementProps> = ({
     setIsSavingMatrix(true);
     try {
       const newConfig: UserRightsConfig = {
-        rolePermissions: { ...matrixConfig },
-        userOverrides: { ...rightsConfig.userOverrides }
+        ...rightsConfig,
+        rolePermissions: { ...matrixConfig }
       };
 
       await onSaveRightsConfig(newConfig);
@@ -362,7 +438,7 @@ export const UserManagement: React.FC<UserManagementProps> = ({
     'Front Office Manager',
     'Admin',
     'Asst. FOM',
-    'Senior GSA',
+    'FO Executive',
     'GSA',
     'Management'
   ];
@@ -397,10 +473,10 @@ export const UserManagement: React.FC<UserManagementProps> = ({
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex items-center gap-2 border-b border-gray-200 bg-white px-4 pt-2 rounded-t-2xl">
+      <div className="flex items-center gap-2 border-b border-gray-200 bg-white px-4 pt-2 rounded-t-2xl overflow-x-auto">
         <button
           onClick={() => setActiveTab('users')}
-          className={`flex items-center gap-2 px-4 py-3 font-bold text-sm border-b-2 transition-all ${
+          className={`flex items-center gap-2 px-4 py-3 font-bold text-sm border-b-2 transition-all whitespace-nowrap ${
             activeTab === 'users'
               ? 'border-nova-teal text-nova-teal bg-teal-50/40 rounded-t-lg'
               : 'border-transparent text-gray-500 hover:text-gray-800'
@@ -411,11 +487,23 @@ export const UserManagement: React.FC<UserManagementProps> = ({
         </button>
 
         <button
+          onClick={() => setActiveTab('titles')}
+          className={`flex items-center gap-2 px-4 py-3 font-bold text-sm border-b-2 transition-all whitespace-nowrap ${
+            activeTab === 'titles'
+              ? 'border-nova-teal text-nova-teal bg-teal-50/40 rounded-t-lg'
+              : 'border-transparent text-gray-500 hover:text-gray-800'
+          }`}
+        >
+          <Tag size={18} />
+          Role Names & Titles
+        </button>
+
+        <button
           onClick={() => {
             setActiveTab('matrix');
             setMatrixConfig({ ...DEFAULT_ROLE_PERMISSIONS, ...rightsConfig.rolePermissions });
           }}
-          className={`flex items-center gap-2 px-4 py-3 font-bold text-sm border-b-2 transition-all ${
+          className={`flex items-center gap-2 px-4 py-3 font-bold text-sm border-b-2 transition-all whitespace-nowrap ${
             activeTab === 'matrix'
               ? 'border-nova-teal text-nova-teal bg-teal-50/40 rounded-t-lg'
               : 'border-transparent text-gray-500 hover:text-gray-800'
@@ -490,13 +578,38 @@ export const UserManagement: React.FC<UserManagementProps> = ({
                       onChange={(e) => setNewRole(e.target.value as UserRole)}
                       className="w-full p-2.5 border border-gray-200 rounded-xl focus:outline-none focus:border-nova-teal bg-white text-gray-800 font-medium"
                     >
-                      <option value="GSA">GSA (Front Desk Agent)</option>
-                      <option value="Senior GSA">Senior GSA (Lead Agent)</option>
-                      <option value="Asst. FOM">Asst. FOM (Assistant Manager)</option>
-                      <option value="Front Office Manager">Front Office Manager (FOM)</option>
-                      <option value="Admin">Admin (System Administrator)</option>
-                      <option value="Management">Management (Executive / HOD)</option>
+                      <option value="GSA">{roleLabels['GSA'] || 'GSA (Front Desk Agent)'}</option>
+                      <option value="FO Executive">{roleLabels['FO Executive'] || 'FO Executive (Lead Agent)'}</option>
+                      <option value="Asst. FOM">{roleLabels['Asst. FOM'] || 'Asst. FOM (Assistant Manager)'}</option>
+                      <option value="Front Office Manager">{roleLabels['Front Office Manager'] || 'Front Office Manager (FOM)'}</option>
+                      <option value="Admin">{roleLabels['Admin'] || 'Admin (System Administrator)'}</option>
+                      <option value="Management">{roleLabels['Management'] || 'Management (Executive / HOD)'}</option>
                     </select>
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-gray-500 uppercase mb-1 flex items-center justify-between">
+                      <span>Job Title / Designation</span>
+                      <span className="text-[10px] text-gray-400 font-normal">Custom Title</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={newTitle}
+                      onChange={(e) => setNewTitle(e.target.value)}
+                      className="w-full p-2.5 border border-gray-200 rounded-xl focus:outline-none focus:border-nova-teal text-gray-800 text-sm font-medium"
+                      placeholder={`Defaults to "${roleLabels[newRole] || newRole}"`}
+                    />
+                    <div className="flex flex-wrap gap-1.5 mt-1.5">
+                      {['FO Executive', 'Senior FO Executive', 'Night Auditor', 'VIP Guest Host', 'Front Desk Agent', 'Island Host'].map(t => (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() => setNewTitle(t)}
+                          className="text-[10px] px-2 py-0.5 bg-gray-100 hover:bg-teal-50 hover:text-nova-teal rounded-md text-gray-600 transition-colors"
+                        >
+                          + {t}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                   <div>
                     <label className="text-xs font-bold text-gray-500 uppercase mb-1 flex items-center gap-1">
@@ -588,7 +701,7 @@ export const UserManagement: React.FC<UserManagementProps> = ({
               >
                 <option value="All">All Roles</option>
                 {availableRoles.map(r => (
-                  <option key={r} value={r}>{r}</option>
+                  <option key={r} value={r}>{roleLabels[r] || r}</option>
                 ))}
               </select>
             </div>
@@ -635,7 +748,14 @@ export const UserManagement: React.FC<UserManagementProps> = ({
                                   <span className="text-[10px] bg-teal-50 text-nova-teal border border-teal-100 px-1.5 py-0.2 rounded font-bold">You</span>
                                 )}
                               </div>
-                              <span className="text-xs text-gray-400">{user.role}</span>
+                              <div className="flex items-center gap-1.5 mt-0.5">
+                                <span className="text-xs font-semibold text-nova-teal">
+                                  {getUserDisplayTitle(user, rightsConfig)}
+                                </span>
+                                {user.title && (
+                                  <span className="text-[10px] bg-teal-50 text-nova-teal border border-teal-200 px-1 rounded font-medium">Custom Title</span>
+                                )}
+                              </div>
                             </div>
                           </div>
                         </td>
@@ -651,14 +771,15 @@ export const UserManagement: React.FC<UserManagementProps> = ({
                               ? 'bg-blue-50 text-blue-700 border-blue-200'
                               : user.role === 'Management'
                               ? 'bg-gray-800 text-white border-gray-900'
-                              : user.role === 'Senior GSA'
+                              : (user.role === 'FO Executive' || user.role === 'Executive' || user.role === 'Senior GSA')
                               ? 'bg-amber-50 text-amber-700 border-amber-200'
                               : 'bg-gray-50 text-gray-600 border-gray-200'
                           }`}>
                             {user.role === 'Front Office Manager' && <Shield size={12} />}
                             {user.role === 'Admin' && <Crown size={12} />}
                             {user.role === 'Management' && <Briefcase size={12} />}
-                            {user.role}
+                            {(user.role === 'FO Executive' || user.role === 'Executive' || user.role === 'Senior GSA') && <BadgeCheck size={12} />}
+                            {getEffectiveRoleTitle(user.role, rightsConfig)}
                           </span>
                         </td>
 
@@ -751,7 +872,264 @@ export const UserManagement: React.FC<UserManagementProps> = ({
         </div>
       )}
 
-      {/* TAB 2: ROLE PERMISSIONS MATRIX */}
+      {/* TAB 2: ROLE NAMES & TITLES */}
+      {activeTab === 'titles' && (
+        <div className="space-y-6 animate-fade-in">
+          {/* Action Header Card */}
+          <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+            <div>
+              <h3 className="text-lg font-bold text-gray-800 flex items-center gap-2">
+                <Tag className="text-nova-teal" size={20} />
+                Role Names & Title Customization
+              </h3>
+              <p className="text-gray-500 text-xs mt-1">
+                Customize operational role titles across the resort and configure personalized job titles for team members.
+              </p>
+            </div>
+
+            {canManageRights && (
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={handleResetRoleLabels}
+                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-gray-600 bg-gray-50 border border-gray-200 rounded-xl hover:bg-gray-100 transition-colors"
+                  title="Reset role names to default"
+                >
+                  <RotateCcw size={14} />
+                  Reset Defaults
+                </button>
+                <button
+                  onClick={() => handleSaveRoleTitles()}
+                  disabled={isSavingTitles || titlesSaveSuccess}
+                  className={`flex items-center gap-1.5 px-5 py-2 text-xs font-bold rounded-xl text-white transition-all shadow-md ${
+                    titlesSaveSuccess ? 'bg-green-500 shadow-green-100' : 'bg-nova-teal hover:bg-teal-700 shadow-teal-100'
+                  }`}
+                >
+                  {isSavingTitles ? (
+                    <>
+                      <Loader2 size={14} className="animate-spin" /> Saving...
+                    </>
+                  ) : titlesSaveSuccess ? (
+                    <>
+                      <Check size={14} /> Titles Saved!
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 size={14} /> Save All Changes
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Section 1: System Role Titles Customization */}
+          <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h4 className="text-base font-bold text-gray-800 flex items-center gap-2">
+                  <BadgeCheck size={18} className="text-nova-teal" />
+                  System Role Display Names
+                </h4>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  These names replace the default role labels across all user profile badges, navigation menus, and handover reports.
+                </p>
+              </div>
+              <span className="text-xs font-semibold px-2.5 py-1 bg-teal-50 text-nova-teal rounded-lg border border-teal-100">
+                {availableRoles.length} Configurable Roles
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {availableRoles.map(role => {
+                const count = users.filter(u => u.role === role || (role === 'FO Executive' && (u.role === 'Executive' || u.role === 'Senior GSA'))).length;
+                const defaultLabel = DEFAULT_ROLE_LABELS[role];
+                const currentLabel = roleLabels[role] || '';
+
+                const roleBadgeStyle = 
+                  role === 'Front Office Manager' ? 'bg-purple-50 text-purple-700 border-purple-200' :
+                  role === 'Admin' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
+                  role === 'Asst. FOM' ? 'bg-blue-50 text-blue-700 border-blue-200' :
+                  role === 'FO Executive' ? 'bg-amber-50 text-amber-700 border-amber-200' :
+                  role === 'Management' ? 'bg-gray-800 text-white border-gray-900' :
+                  'bg-teal-50 text-teal-700 border-teal-200';
+
+                return (
+                  <div key={role} className="p-4 bg-gray-50/70 border border-gray-200 rounded-2xl space-y-3 hover:border-gray-300 transition-all">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        {role === 'Front Office Manager' && <Shield size={16} className="text-purple-600" />}
+                        {role === 'Admin' && <Crown size={16} className="text-emerald-600" />}
+                        {role === 'Asst. FOM' && <ShieldCheck size={16} className="text-blue-600" />}
+                        {role === 'FO Executive' && <BadgeCheck size={16} className="text-amber-600" />}
+                        {role === 'Management' && <Briefcase size={16} className="text-gray-700" />}
+                        {role === 'GSA' && <UserIcon size={16} className="text-teal-600" />}
+                        <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">
+                          {role} {role === 'FO Executive' && <span className="text-[10px] text-amber-600 font-normal lowercase">(formerly Senior GSA)</span>}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-medium text-gray-400 bg-white px-2 py-0.5 rounded-md border border-gray-200">
+                        {count} {count === 1 ? 'user' : 'users'}
+                      </span>
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-bold text-gray-600 uppercase mb-1 block">
+                        Display Title / Name
+                      </label>
+                      <input 
+                        type="text"
+                        disabled={!canManageRights}
+                        value={currentLabel}
+                        placeholder={defaultLabel}
+                        onChange={(e) => setRoleLabels(prev => ({ ...prev, [role]: e.target.value }))}
+                        className="w-full px-3 py-2 text-sm bg-white border border-gray-200 rounded-xl focus:outline-none focus:border-nova-teal font-medium text-gray-800 disabled:bg-gray-100"
+                      />
+                    </div>
+
+                    <div className="pt-2 border-t border-gray-200/80 flex items-center justify-between">
+                      <span className="text-[10px] text-gray-400 font-medium">Live Badge Preview:</span>
+                      <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold border ${roleBadgeStyle}`}>
+                        {role === 'Front Office Manager' && <Shield size={11} />}
+                        {role === 'Admin' && <Crown size={11} />}
+                        {role === 'Asst. FOM' && <ShieldCheck size={11} />}
+                        {role === 'FO Executive' && <BadgeCheck size={11} />}
+                        {role === 'Management' && <Briefcase size={11} />}
+                        {currentLabel.trim() || defaultLabel}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Section 2: Team Member Job Titles Quick Table */}
+          <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
+              <div>
+                <h4 className="text-base font-bold text-gray-800 flex items-center gap-2">
+                  <UserCheck size={18} className="text-nova-teal" />
+                  Individual Staff Job Titles & Designations
+                </h4>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Set specific organizational titles for individual staff (e.g., "Lead Night Auditor", "VIP Island Host", "Senior FO Executive").
+                </p>
+              </div>
+
+              <div className="relative w-full md:w-72">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
+                <input 
+                  type="text" 
+                  placeholder="Filter staff..." 
+                  className="w-full pl-9 pr-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:border-nova-teal"
+                  value={titleSearchTerm}
+                  onChange={(e) => setTitleSearchTerm(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-gray-50/80 border-b border-gray-200 text-xs text-gray-600">
+                    <th className="p-3.5 font-bold">Team Member</th>
+                    <th className="p-3.5 font-bold">Assigned Role</th>
+                    <th className="p-3.5 font-bold min-w-[280px]">Custom Job Title / Operational Title</th>
+                    <th className="p-3.5 font-bold text-center">Active Display Preview</th>
+                    <th className="p-3.5 font-bold text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 text-sm">
+                  {users
+                    .filter(u => 
+                      !titleSearchTerm || 
+                      u.name.toLowerCase().includes(titleSearchTerm.toLowerCase()) || 
+                      u.username.toLowerCase().includes(titleSearchTerm.toLowerCase()) ||
+                      u.role.toLowerCase().includes(titleSearchTerm.toLowerCase())
+                    )
+                    .map(user => {
+                      const userCustomVal = userCustomTitles[user.id] ?? (user.title || rightsConfig.userTitles?.[user.id] || rightsConfig.userTitles?.[user.username] || '');
+                      const effectiveRole = getEffectiveRoleTitle(user.role, { ...rightsConfig, roleLabels });
+                      const effectiveDisplay = userCustomVal.trim() || effectiveRole;
+
+                      return (
+                        <tr key={user.id} className="hover:bg-gray-50/60 transition-colors">
+                          <td className="p-3.5">
+                            <div className="flex items-center gap-2.5">
+                              <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs ${user.color}`}>
+                                {user.initials}
+                              </div>
+                              <div>
+                                <div className="font-bold text-xs text-gray-800">{user.name}</div>
+                                <div className="text-[11px] text-gray-400 font-mono">@{user.username}</div>
+                              </div>
+                            </div>
+                          </td>
+
+                          <td className="p-3.5">
+                            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 border border-gray-200">
+                              {effectiveRole}
+                            </span>
+                          </td>
+
+                          <td className="p-3.5">
+                            <input 
+                              type="text"
+                              disabled={!canManageRights}
+                              value={userCustomVal}
+                              onChange={(e) => handleUserCustomTitleChange(user.id, user.username, e.target.value)}
+                              placeholder={`Inherit (${effectiveRole})`}
+                              className="w-full px-3 py-1.5 text-xs bg-white border border-gray-200 rounded-lg focus:outline-none focus:border-nova-teal font-medium text-gray-800 disabled:bg-gray-100"
+                            />
+                          </td>
+
+                          <td className="p-3.5 text-center">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-teal-50 text-nova-teal border border-teal-200">
+                              <Tag size={11} />
+                              {effectiveDisplay}
+                            </span>
+                          </td>
+
+                          <td className="p-3.5 text-right">
+                            {userCustomVal && canManageRights && (
+                              <button 
+                                onClick={() => handleUserCustomTitleChange(user.id, user.username, '')}
+                                className="text-[11px] text-gray-400 hover:text-red-500 font-medium transition-colors"
+                                title="Revert to role default"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
+            </div>
+
+            {canManageRights && (
+              <div className="mt-4 pt-4 border-t border-gray-100 flex items-center justify-between">
+                <span className="text-xs text-gray-400">
+                  Tip: Changes can be saved together using the "Save All Changes" button above.
+                </span>
+                <button
+                  onClick={() => handleSaveRoleTitles()}
+                  disabled={isSavingTitles || titlesSaveSuccess}
+                  className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl text-white transition-all shadow-md ${
+                    titlesSaveSuccess ? 'bg-green-500 shadow-green-100' : 'bg-nova-teal hover:bg-teal-700 shadow-teal-100'
+                  }`}
+                >
+                  {isSavingTitles ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
+                  Save Titles
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: ROLE PERMISSIONS MATRIX */}
       {activeTab === 'matrix' && (
         <div className="space-y-6">
           <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
@@ -806,12 +1184,24 @@ export const UserManagement: React.FC<UserManagementProps> = ({
                 <thead>
                   <tr className="bg-gray-50/80 border-b border-gray-200 text-xs text-gray-600">
                     <th className="p-4 font-bold min-w-[280px]">Operational Right / Capability</th>
-                    <th className="p-4 text-center font-bold text-purple-700 bg-purple-50/40">FOM (Full)</th>
-                    <th className="p-4 text-center font-bold text-emerald-700 bg-emerald-50/40">Admin</th>
-                    <th className="p-4 text-center font-bold text-blue-700">Asst. FOM</th>
-                    <th className="p-4 text-center font-bold text-amber-700">Senior GSA</th>
-                    <th className="p-4 text-center font-bold text-teal-700">GSA</th>
-                    <th className="p-4 text-center font-bold text-gray-800">Management</th>
+                    <th className="p-4 text-center font-bold text-purple-700 bg-purple-50/40">
+                      {roleLabels['Front Office Manager'] || 'Front Office Manager'} (Full)
+                    </th>
+                    <th className="p-4 text-center font-bold text-emerald-700 bg-emerald-50/40">
+                      {roleLabels['Admin'] || 'Admin'}
+                    </th>
+                    <th className="p-4 text-center font-bold text-blue-700">
+                      {roleLabels['Asst. FOM'] || 'Asst. FOM'}
+                    </th>
+                    <th className="p-4 text-center font-bold text-amber-700">
+                      {roleLabels['FO Executive'] || 'FO Executive'}
+                    </th>
+                    <th className="p-4 text-center font-bold text-teal-700">
+                      {roleLabels['GSA'] || 'GSA'}
+                    </th>
+                    <th className="p-4 text-center font-bold text-gray-800">
+                      {roleLabels['Management'] || 'Management'}
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 text-sm">
@@ -856,12 +1246,12 @@ export const UserManagement: React.FC<UserManagementProps> = ({
                               />
                             </td>
 
-                            {/* Senior GSA */}
+                            {/* FO Executive */}
                             <td className="p-4 text-center">
                               <input 
                                 type="checkbox"
-                                checked={(matrixConfig['Senior GSA'] || []).includes(right.key)}
-                                onChange={() => handleToggleMatrixRight('Senior GSA', right.key)}
+                                checked={((matrixConfig['FO Executive'] || matrixConfig['Executive'] || matrixConfig['Senior GSA']) || []).includes(right.key)}
+                                onChange={() => handleToggleMatrixRight('FO Executive', right.key)}
                                 disabled={!canManageRights}
                                 className="w-4 h-4 text-nova-teal rounded border-gray-300 focus:ring-nova-teal cursor-pointer"
                               />

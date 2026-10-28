@@ -12,10 +12,10 @@ import { GuestRequests } from './components/GuestRequests';
 import { RepeaterGuests } from './components/RepeaterGuests';
 import { Reports } from './components/Reports';
 import { UserProfile } from './components/UserProfile';
-import { ShiftData, ShiftType, TaskCategory, Task, User, ShiftAssignment, AppConfig, TaskTemplate, DailyOccupancy, GuestRequest, RepeaterGuest, UserRightsConfig, UserRightKey } from './types';
+import { ShiftData, ShiftType, TaskCategory, Task, User, UserRole, ShiftAssignment, AppConfig, TaskTemplate, DailyOccupancy, GuestRequest, RepeaterGuest, UserRightsConfig, UserRightKey } from './types';
 import { Menu, LogOut, Bell, AlertCircle, X, RefreshCw } from 'lucide-react';
 import { supabase } from './services/supabaseClient';
-import { fetchUserRightsConfig, saveUserRightsConfig, hasUserRight, getInitialRightsConfig } from './services/permissions';
+import { fetchUserRightsConfig, saveUserRightsConfig, hasUserRight, getInitialRightsConfig, getUserDisplayTitle } from './services/permissions';
 
 // --- Utils ---
 export const getOperationalDate = () => {
@@ -134,6 +134,12 @@ export const App: React.FC = () => {
         if (!silent) setIsSyncing(true);
         try {
             const opDate = getOperationalDate();
+
+            const fetchedRights = await fetchUserRightsConfig();
+            setRightsConfig(prev => {
+              if (JSON.stringify(prev) === JSON.stringify(fetchedRights)) return prev;
+              return fetchedRights;
+            });
             
             const { data: userData, error: userError } = await supabase.from('users').select('*');
             if (userError) console.error("Error fetching users:", userError);
@@ -143,7 +149,8 @@ export const App: React.FC = () => {
                 id: u.id,
                 username: u.username,
                 name: u.name,
-                role: u.role,
+                role: (u.role === 'Senior GSA' || u.role === 'Executive' ? 'FO Executive' : u.role) as UserRole,
+                title: u.title || (fetchedRights?.userTitles?.[u.id] || fetchedRights?.userTitles?.[u.username]) || undefined,
                 initials: u.initials,
                 color: u.color,
                 password: u.password,
@@ -267,12 +274,6 @@ export const App: React.FC = () => {
               });
             }
 
-            const fetchedRights = await fetchUserRightsConfig();
-            setRightsConfig(prev => {
-              if (JSON.stringify(prev) === JSON.stringify(fetchedRights)) return prev;
-              return fetchedRights;
-            });
-            
             setLastUpdated(new Date());
         } catch (err) {
             console.error("Error fetching data:", err);
@@ -690,9 +691,32 @@ export const App: React.FC = () => {
                      <button className="md:hidden p-2 text-gray-600 hover:text-nova-teal" onClick={() => setIsSidebarOpen(true)}> <Menu size={24} /> </button>
                      <div className="flex items-center gap-4 ml-auto">
                          <div className="flex items-center gap-3">
-                             <button 
-                                onClick={() => fetchAllData(false)} 
-                                disabled={isSyncing}
+                             {/* Live Sync Mode Toggle & Status Indicator */}
+                              <button
+                                  onClick={toggleLiveSync}
+                                  className={`flex items-center gap-2 px-3 py-1.5 text-xs font-bold rounded-xl border transition-all duration-200 shadow-sm ${
+                                      isLiveSyncEnabled 
+                                          ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 hover:border-emerald-300" 
+                                          : "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100 hover:border-amber-300"
+                                  }`}
+                                  title={isLiveSyncEnabled ? "Live Sync Active: Realtime updates enabled. Click to switch to Manual Sync Mode" : "Manual Sync Mode: Updates on manual refresh. Click to enable Live Sync Mode"}
+                              >
+                                  <span className="relative flex h-2 w-2">
+                                      {isLiveSyncEnabled && (
+                                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                                      )}
+                                      <span className={`relative inline-flex rounded-full h-2 w-2 ${
+                                          isSyncing ? "bg-amber-500" : isLiveSyncEnabled ? "bg-emerald-500" : "bg-amber-500"
+                                      }`}></span>
+                                  </span>
+                                  <span className="uppercase tracking-wider text-[11px] font-semibold hidden sm:inline">
+                                      {isLiveSyncEnabled ? "Live Sync" : "Manual"}
+                                  </span>
+                              </button>
+
+                              <button 
+                                 onClick={() => fetchAllData(false)} 
+                                 disabled={isSyncing}
                                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-gray-600 bg-gray-50 border border-gray-200 rounded-xl hover:bg-gray-100 hover:text-nova-teal hover:border-nova-teal active:bg-gray-200 transition-all duration-200 disabled:opacity-50"
                                 title="Refresh/Sync Data"
                              >
@@ -705,7 +729,7 @@ export const App: React.FC = () => {
                              >
                                  <div className="text-right hidden lg:block">
                                      <p className="text-sm font-bold text-gray-800">{currentUser.name}</p>
-                                     <p className="text-xs text-gray-500">{currentUser.role}</p>
+                                     <p className="text-xs text-gray-500">{getUserDisplayTitle(currentUser, rightsConfig)}</p>
                                  </div>
                                  <div className={`w-8 h-8 md:w-10 md:h-10 rounded-full flex items-center justify-center font-bold text-white ${currentUser.color}`}> {currentUser.initials} </div>
                              </button>
@@ -797,7 +821,7 @@ export const App: React.FC = () => {
                         }
 
                         switch(currentView) {
-                            case 'dashboard': return <Dashboard currentShift={currentShift} startNewShift={()=>{}} openChecklist={() => setCurrentView('checklist')} users={users} currentUser={currentUser} availableShifts={shiftTypes} occupancyData={occupancyData} guestRequests={guestRequests} onShiftTypeChange={(t) => handleShiftTypeChange(t)} onOpenView={(view) => setCurrentView(view)} isSyncing={isSyncing} lastUpdated={lastUpdated} onRefresh={fetchAllData} />;
+                            case 'dashboard': return <Dashboard currentShift={currentShift} startNewShift={()=>{}} openChecklist={() => setCurrentView('checklist')} users={users} currentUser={currentUser} availableShifts={shiftTypes} occupancyData={occupancyData} guestRequests={guestRequests} onShiftTypeChange={(t) => handleShiftTypeChange(t)} onOpenView={(view) => setCurrentView(view)} isSyncing={isSyncing} isLiveSync={isLiveSyncEnabled} onToggleLiveSync={toggleLiveSync} lastUpdated={lastUpdated} onRefresh={fetchAllData} />;
                             case 'repeater-guests': return (
                                 <RepeaterGuests 
                                     guests={repeaterGuests} 
@@ -866,16 +890,28 @@ export const App: React.FC = () => {
                                             const { data, error } = await supabase.from('users').insert([dbUser]).select(); 
                                             if (error) throw error;
                                             if (data) {
-                                                setUsers(prev => [...prev, { 
+                                                const newUser: User = { 
                                                     id: data[0].id,
                                                     username: data[0].username,
                                                     name: data[0].name,
                                                     role: data[0].role,
+                                                    title: u.title,
                                                     initials: data[0].initials,
                                                     color: data[0].color,
                                                     password: data[0].password,
                                                     isActive: data[0].is_active 
-                                                } as User]); 
+                                                };
+                                                setUsers(prev => [...prev, newUser]); 
+                                                if (u.title) {
+                                                    const updatedTitles = {
+                                                        ...(rightsConfig.userTitles || {}),
+                                                        [data[0].id]: u.title,
+                                                        [u.username]: u.title
+                                                    };
+                                                    const newConfig = { ...rightsConfig, userTitles: updatedTitles };
+                                                    setRightsConfig(newConfig);
+                                                    await saveUserRightsConfig(newConfig);
+                                                }
                                             }
                                         } catch (err: any) {
                                             alert("Error creating user: " + err.message);
@@ -895,7 +931,21 @@ export const App: React.FC = () => {
                                             };
                                             const { error } = await supabase.from('users').update(dbUser).eq('id', u.id); 
                                             if (error) throw error;
-                                            setUsers(prev => prev.map(usr => usr.id === u.id ? u : usr)); 
+                                            setUsers(prev => prev.map(usr => usr.id === u.id ? u : usr));
+                                            if (currentUser && currentUser.id === u.id) {
+                                                setCurrentUser(u);
+                                                localStorage.setItem('hub_current_user', JSON.stringify(u));
+                                            }
+                                            if (u.title !== undefined) {
+                                                const updatedTitles = {
+                                                    ...(rightsConfig.userTitles || {}),
+                                                    [u.id]: u.title,
+                                                    [u.username]: u.title
+                                                };
+                                                const newConfig = { ...rightsConfig, userTitles: updatedTitles };
+                                                setRightsConfig(newConfig);
+                                                await saveUserRightsConfig(newConfig);
+                                            }
                                         } catch (err: any) {
                                             alert("Error updating user: " + err.message);
                                             throw err;
@@ -924,7 +974,7 @@ export const App: React.FC = () => {
                                 }
                                 setUsers(prev => prev.map(usr => usr.id === u.id ? u : usr)); 
                             }} />;
-                            default: return <Dashboard currentShift={currentShift} startNewShift={()=>{}} openChecklist={() => setCurrentView('checklist')} users={users} currentUser={currentUser} availableShifts={shiftTypes} occupancyData={occupancyData} guestRequests={guestRequests} onShiftTypeChange={(t) => handleShiftTypeChange(t)} onOpenView={(view) => setCurrentView(view)} />;
+                            default: return <Dashboard currentShift={currentShift} startNewShift={()=>{}} openChecklist={() => setCurrentView('checklist')} users={users} currentUser={currentUser} availableShifts={shiftTypes} occupancyData={occupancyData} guestRequests={guestRequests} onShiftTypeChange={(t) => handleShiftTypeChange(t)} onOpenView={(view) => setCurrentView(view)} isSyncing={isSyncing} isLiveSync={isLiveSyncEnabled} onToggleLiveSync={toggleLiveSync} lastUpdated={lastUpdated} onRefresh={fetchAllData} />;
                         }
                     })()}
                  </div>

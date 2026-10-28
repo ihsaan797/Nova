@@ -160,6 +160,30 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, UserRightKey[]> = {
     'action_manage_repeater',
     'action_export_data'
   ],
+  'FO Executive': [
+    'view_dashboard',
+    'view_guest_requests',
+    'view_repeater_guests',
+    'view_checklist',
+    'view_checklist_history',
+    'view_reports',
+    'action_submit_shift',
+    'action_manage_requests',
+    'action_manage_repeater',
+    'action_export_data'
+  ],
+  'Executive': [
+    'view_dashboard',
+    'view_guest_requests',
+    'view_repeater_guests',
+    'view_checklist',
+    'view_checklist_history',
+    'view_reports',
+    'action_submit_shift',
+    'action_manage_requests',
+    'action_manage_repeater',
+    'action_export_data'
+  ],
   'Senior GSA': [
     'view_dashboard',
     'view_guest_requests',
@@ -194,6 +218,36 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, UserRightKey[]> = {
   ]
 };
 
+// Default display names for system roles (editable by Admin / FOM)
+export const DEFAULT_ROLE_LABELS: Record<UserRole, string> = {
+  'Front Office Manager': 'Front Office Manager',
+  'Admin': 'System Administrator',
+  'Asst. FOM': 'Asst. Front Office Manager',
+  'FO Executive': 'FO Executive',
+  'Executive': 'FO Executive',
+  'Senior GSA': 'FO Executive',
+  'GSA': 'Guest Service Agent (GSA)',
+  'Management': 'Resort Management'
+};
+
+export const getEffectiveRoleTitle = (
+  role: UserRole,
+  config?: UserRightsConfig | null
+): string => {
+  return config?.roleLabels?.[role] || DEFAULT_ROLE_LABELS[role] || role;
+};
+
+export const getUserDisplayTitle = (
+  user: User | null | undefined,
+  config?: UserRightsConfig | null
+): string => {
+  if (!user) return '';
+  if (user.title && user.title.trim()) return user.title.trim();
+  const configTitle = config?.userTitles?.[user.id] || config?.userTitles?.[user.username];
+  if (configTitle && configTitle.trim()) return configTitle.trim();
+  return getEffectiveRoleTitle(user.role, config);
+};
+
 const LOCAL_STORAGE_KEY = 'hub_user_rights_config';
 
 export const getInitialRightsConfig = (): UserRightsConfig => {
@@ -202,7 +256,11 @@ export const getInitialRightsConfig = (): UserRightsConfig => {
     if (cached) {
       const parsed = JSON.parse(cached);
       if (parsed.rolePermissions && parsed.userOverrides) {
-        return parsed;
+        return {
+          ...parsed,
+          roleLabels: { ...DEFAULT_ROLE_LABELS, ...(parsed.roleLabels || {}) },
+          userTitles: parsed.userTitles || {}
+        };
       }
     }
   } catch (err) {
@@ -211,6 +269,8 @@ export const getInitialRightsConfig = (): UserRightsConfig => {
 
   return {
     rolePermissions: { ...DEFAULT_ROLE_PERMISSIONS },
+    roleLabels: { ...DEFAULT_ROLE_LABELS },
+    userTitles: {},
     userOverrides: {}
   };
 };
@@ -292,8 +352,15 @@ export const fetchUserRightsConfig = async (): Promise<UserRightsConfig> => {
             ...parsed.rolePermissions
           };
 
+          const mergedLabels = {
+            ...DEFAULT_ROLE_LABELS,
+            ...(parsed.roleLabels || {})
+          };
+
           const fullConfig: UserRightsConfig = {
             rolePermissions: mergedRoles,
+            roleLabels: mergedLabels,
+            userTitles: parsed.userTitles || {},
             userOverrides: parsed.userOverrides || {}
           };
 
