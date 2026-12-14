@@ -1,7 +1,8 @@
 import { GoogleGenAI } from '@google/genai';
 
 function getClient() {
-  const apiKey = process.env.GEMINI_API_KEY || process.env.API_KEY;
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.API_KEY || '').trim();
+  if (!apiKey) return null;
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
@@ -39,6 +40,15 @@ export const handler = async (event) => {
   }
 
   const ai = getClient();
+  if (!ai) {
+    return {
+      statusCode: 503,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        error: 'Gemini API key is not configured. Please set GEMINI_API_KEY in your environment variables.',
+      }),
+    };
+  }
 
   if (routePath === 'handover-summary') {
     try {
@@ -99,11 +109,10 @@ Tone: Professional, warm, resort-hospitality style.
     } catch (error) {
       console.error('Error generating handover summary on Netlify:', error);
       return {
-        statusCode: 500,
+        statusCode: Number(error?.status) || 500,
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           error: error?.message || 'Handover summary generation failed.',
-          summary: 'Handover summary generation failed. Please try again or draft manually.',
         }),
       };
     }
@@ -129,11 +138,11 @@ Keep it under 15 words.
         body: JSON.stringify({ suggestion: response.text?.trim() || 'Check lobby ambiance.' }),
       };
     } catch (error) {
-      console.warn('Task suggestion error on Netlify:', error);
+      console.error('Task suggestion error on Netlify:', error);
       return {
-        statusCode: 200,
+        statusCode: Number(error?.status) || 500,
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ suggestion: 'Ensure cold towels are ready.' }),
+        body: JSON.stringify({ error: error?.message || 'Task suggestion generation failed.' }),
       };
     }
   }

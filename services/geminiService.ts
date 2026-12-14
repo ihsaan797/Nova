@@ -10,16 +10,15 @@ export const generateHandoverSummary = async (shift: ShiftData): Promise<string>
       body: JSON.stringify({ shift })
     });
 
+    const data = await response.json().catch(() => null);
     if (!response.ok) {
-      const errData = await response.json().catch(() => null);
-      throw new Error(errData?.error || `Server error: ${response.status}`);
+      throw new Error(data?.error || `Server error: ${response.status}`);
     }
 
-    const data = await response.json();
-    return data.summary || "Unable to generate summary.";
-  } catch (error) {
+    return data?.summary || "Unable to generate summary.";
+  } catch (error: any) {
     console.error("Error generating handover summary via server:", error);
-    return "Handover summary generation failed. Please try again or draft manually.";
+    return error?.message || "Handover summary generation failed. Please try again or draft manually.";
   }
 };
 
@@ -33,15 +32,15 @@ export const getSmartTaskSuggestion = async (weather: string, timeOfDay: string)
       body: JSON.stringify({ weather, timeOfDay })
     });
 
+    const data = await response.json().catch(() => null);
     if (!response.ok) {
-      return "Ensure cold towels are ready.";
+      return data?.error || "Smart task suggestion unavailable.";
     }
 
-    const data = await response.json();
-    return data.suggestion || "Check lobby ambiance.";
-  } catch (e) {
+    return data?.suggestion || "Check lobby ambiance.";
+  } catch (e: any) {
     console.warn("Suggestion error via server:", e);
-    return "Ensure cold towels are ready.";
+    return "Smart task suggestion unavailable.";
   }
 };
 

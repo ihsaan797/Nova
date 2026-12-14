@@ -106,20 +106,41 @@ app.all('/api/supabase/rest/v1/{*splat}', async (req, res) => {
   }
 });
 
-// Server-side Google GenAI initialization with User-Agent header
-const apiKey = process.env.GEMINI_API_KEY || process.env.API_KEY;
-const ai = new GoogleGenAI({
-  apiKey: apiKey,
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.API_KEY || '').trim();
+  if (!apiKey) return null;
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      }
     }
+  });
+}
+
+function getGeminiErrorStatusAndMessage(error: any, fallbackMessage: string) {
+  const status = Number(error?.status) || 500;
+  const rawMessage = error?.message || fallbackMessage;
+  if (status === 403 || status === 400 || rawMessage.includes('PERMISSION_DENIED') || rawMessage.includes('API_KEY_INVALID')) {
+    return {
+      status: status === 400 ? 400 : 403,
+      message: 'Gemini API authentication failed. Please check or select GEMINI_API_KEY in Settings > Secrets.'
+    };
   }
-});
+  return { status, message: rawMessage };
+}
 
 // Gemini Handover Summary endpoint
 app.post('/api/gemini/handover-summary', async (req, res) => {
   try {
+    const ai = getGeminiClient();
+    if (!ai) {
+      return res.status(503).json({
+        error: 'Gemini API key is not configured. Please add GEMINI_API_KEY in Settings > Secrets.'
+      });
+    }
+
     const { shift } = req.body;
     if (!shift) {
       return res.status(400).json({ error: 'Missing shift data' });
@@ -184,16 +205,21 @@ Tone: Professional, warm, resort-hospitality style.
     return res.json({ summary: response.text || "Unable to generate summary." });
   } catch (error: any) {
     console.error("Error generating handover summary on server:", error);
-    return res.status(500).json({ 
-      error: error?.message || "Handover summary generation failed.",
-      summary: "Handover summary generation failed. Please try again or draft manually."
-    });
+    const { status, message } = getGeminiErrorStatusAndMessage(error, "Handover summary generation failed.");
+    return res.status(status).json({ error: message });
   }
 });
 
 // Gemini Task Suggestion endpoint
 app.post('/api/gemini/task-suggestion', async (req, res) => {
   try {
+    const ai = getGeminiClient();
+    if (!ai) {
+      return res.status(503).json({
+        error: 'Gemini API key is not configured. Please add GEMINI_API_KEY in Settings > Secrets.'
+      });
+    }
+
     const { weather, timeOfDay } = req.body;
     const prompt = `
 Given the current weather is "${weather || 'Sunny, 29°C'}" and it is "${timeOfDay || 'Morning'}" at a luxury Maldives resort.
@@ -208,14 +234,22 @@ Keep it under 15 words.
 
     return res.json({ suggestion: response.text?.trim() || "Check lobby ambiance." });
   } catch (error: any) {
-    console.warn("Task suggestion error on server:", error);
-    return res.json({ suggestion: "Ensure cold towels are ready." });
+    console.error("Task suggestion error on server:", error);
+    const { status, message } = getGeminiErrorStatusAndMessage(error, "Task suggestion generation failed.");
+    return res.status(status).json({ error: message });
   }
 });
 
 // General Streaming endpoint
 app.post('/api/gemini/stream', async (req, res) => {
   try {
+    const ai = getGeminiClient();
+    if (!ai) {
+      return res.status(503).json({
+        error: 'Gemini API key is not configured. Please add GEMINI_API_KEY in Settings > Secrets.'
+      });
+    }
+
     const { prompt, model = 'gemini-4-hydrogen' } = req.body;
     if (!prompt) {
       return res.status(400).json({ error: 'Missing prompt' });
@@ -239,7 +273,8 @@ app.post('/api/gemini/stream', async (req, res) => {
     return res.end();
   } catch (error: any) {
     console.error("Streaming error on server:", error);
-    res.write(`data: ${JSON.stringify({ error: error?.message || 'Streaming failed' })}\n\n`);
+    const { message } = getGeminiErrorStatusAndMessage(error, "Streaming failed.");
+    res.write(`data: ${JSON.stringify({ error: message })}\n\n`);
     return res.end();
   }
 });
