@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { GuestFollowUp, FollowUpEntry, User } from '../types';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { GuestFollowUp, FollowUpEntry, FollowUpIntervalConfig, User } from '../types';
 import {
   Search,
   Plus,
@@ -15,17 +15,35 @@ import {
   FileDown,
   MessageSquare,
   Lock,
-  Check
+  Check,
+  Upload,
+  Download,
+  SlidersHorizontal,
+  RotateCcw
 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { drawPdfHeader, getCachedPdfLogo, preparePdfLogo } from '../services/pdfLogo';
+import {
+  DEFAULT_FOLLOW_UP_INTERVALS,
+  FollowUpScheduleResult,
+  addUtcDays,
+  computeFollowUpSchedule,
+  formatResortDate,
+  getLocalTodayIso,
+  normalizeFollowUpIntervals,
+  parseUtcDate,
+} from '../services/followUpSettings';
+
+export { getLocalTodayIso, formatResortDate, computeFollowUpSchedule };
+export type { FollowUpScheduleResult };
 
 interface FollowUpTrackerProps {
   followUps: GuestFollowUp[];
   users: User[];
   currentUser: User;
   logoUrl?: string;
+  followUpIntervals?: FollowUpIntervalConfig;
   canManageFollowUps: boolean;
   canViewAllFollowUps: boolean;
   canUpdateRemarks: boolean;
@@ -33,11 +51,18 @@ interface FollowUpTrackerProps {
   onAddFollowUp: (
     payload: Omit<GuestFollowUp, 'id' | 'createdAt' | 'updatedAt'>
   ) => Promise<void>;
+  onBulkImportFollowUps?: (
+    payloads: Omit<GuestFollowUp, 'id' | 'createdAt' | 'updatedAt'>[]
+  ) => Promise<void>;
   onUpdateFollowUp: (
     id: string,
     updates: Partial<GuestFollowUp>
   ) => Promise<void>;
   onDeleteFollowUp: (id: string) => Promise<void>;
+  onSaveFollowUpIntervals?: (
+    config: FollowUpIntervalConfig,
+    recalculatePending: boolean
+  ) => Promise<boolean>;
 }
 
 const FOLLOW_UP_GSA_ROLES: Set<string> = new Set([
@@ -49,96 +74,137 @@ const FOLLOW_UP_GSA_ROLES: Set<string> = new Set([
   'Front Office Manager',
 ]);
 
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
-
-const parseUtcDate = (dateStr: string): number | null => {
-  if (!dateStr) return null;
-  const parts = dateStr.split('T')[0].split('-').map(Number);
-  if (parts.length !== 3 || parts.some(isNaN)) return null;
-  return Date.UTC(parts[0], parts[1] - 1, parts[2]);
+const formatFirstFollowUpLabel = (days: number): string => {
+  if (days <= 0) return 'Arrival Day';
+  if (days === 1) return '1 Day After Arrival';
+  return `${days} Days After Arrival`;
 };
 
-const addUtcDays = (dateStr: string, days: number): string => {
-  const ms = parseUtcDate(dateStr);
-  if (ms === null) return dateStr;
-  const d = new Date(ms + days * MS_PER_DAY);
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(d.getUTCDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+const formatSecondFollowUpLabel = (intervals: FollowUpIntervalConfig): string => {
+  if (intervals.secondFollowUpMode === 'fixed_days') {
+    const d = intervals.secondFollowUpDaysAfterArrival;
+    return d === 1 ? '1 Day After Arrival' : `${d} Days After Arrival`;
+  }
+  return 'Mid-Stay';
 };
 
-export const getLocalTodayIso = (): string => {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+const formatPreDepLabel = (days: number): string => {
+  if (days <= 0) return 'Departure Day';
+  if (days === 1) return 'Day Before Departure';
+  return `${days} Days Before Departure`;
 };
 
-export const formatResortDate = (dateStr?: string | null): string => {
-  if (!dateStr) return '-';
-  const clean = dateStr.split('T')[0];
-  const parts = clean.split('-').map(Number);
-  if (parts.length !== 3 || parts.some(isNaN)) return dateStr;
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  return `${String(parts[2]).padStart(2, '0')}-${months[parts[1] - 1]}-${parts[0]}`;
+const MONTH_MAP: Record<string, number> = {
+  jan: 1, january: 1,
+  feb: 2, february: 2,
+  mar: 3, march: 3,
+  apr: 4, april: 4,
+  may: 5,
+  jun: 6, june: 6,
+  jul: 7, july: 7,
+  aug: 8, august: 8,
+  sep: 9, sept: 9, september: 9,
+  oct: 10, october: 10,
+  nov: 11, november: 11,
+  dec: 12, december: 12,
 };
 
-export interface FollowUpScheduleResult {
+const toValidIsoDate = (year: number, month: number, day: number): string | null => {
+  if (month < 1 || month > 12 || day < 1 || day > 31 || year < 1900 || year > 2100) return null;
+  const d = new Date(Date.UTC(year, month - 1, day));
+  if (
+    d.getUTCFullYear() !== year ||
+    d.getUTCMonth() + 1 !== month ||
+    d.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+};
+
+export const parseFlexibleDateToIso = (raw: string): string | null => {
+  const s = (raw || '').trim();
+  if (!s) return null;
+
+  // YYYY-MM-DD or YYYY/MM/DD
+  let m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (m) return toValidIsoDate(Number(m[1]), Number(m[2]), Number(m[3]));
+
+  // DD/MM/YYYY or DD-MM-YYYY
+  m = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (m) return toValidIsoDate(Number(m[3]), Number(m[2]), Number(m[1]));
+
+  // DD-MMM-YYYY or DD MMM YYYY (e.g. 14-Dec-2026)
+  m = s.match(/^(\d{1,2})[-\s]([A-Za-z]+)[-\s](\d{4})$/);
+  if (m) {
+    const mon = MONTH_MAP[m[2].toLowerCase()];
+    if (mon) return toValidIsoDate(Number(m[3]), mon, Number(m[1]));
+  }
+
+  return null;
+};
+
+export const parseCsvText = (text: string): string[][] => {
+  const clean = text.replace(/^\uFEFF/, '');
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (clean[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell.trim());
+      cell = '';
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && clean[i + 1] === '\n') i++;
+      row.push(cell.trim());
+      if (row.some((v) => v !== '')) rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  row.push(cell.trim());
+  if (row.some((v) => v !== '')) rows.push(row);
+  return rows;
+};
+
+const parseContactsBoolean = (raw?: string): boolean => {
+  const val = (raw || '').trim().toLowerCase();
+  return val === 'yes' || val === 'true' || val === '1' || val === 'y';
+};
+
+interface ParsedCsvPreviewRow {
+  rowNumber: number;
+  roomNumber: string;
+  roomMove: string;
+  guestName: string;
+  arrivalDate: string;
+  departureDate: string;
+  assignedGsaId?: string;
+  assignedGsaName: string;
+  contactsTaken: boolean;
+  remarks: string;
   stayDays: number;
-  isLongStay: boolean;
-  followUp1Date: string;
-  followUp2Date: string;
-  followUp3Date: string | null;
+  followUpCount: number;
+  error?: string;
+  warning?: string;
 }
-
-/**
- * Computes follow-up dates from arrival & departure dates:
- * - Guests staying <= 7 days: 2 follow-ups (2nd day of stay, 1 day before departure)
- * - Guests staying > 7 days: 3 follow-ups (2nd day of stay, middle of stay, 1 day before departure)
- */
-export const computeFollowUpSchedule = (
-  arrivalDate: string,
-  departureDate: string
-): FollowUpScheduleResult => {
-  const arrMs = parseUtcDate(arrivalDate);
-  const depMs = parseUtcDate(departureDate);
-  if (arrMs === null || depMs === null) {
-    return {
-      stayDays: 1,
-      isLongStay: false,
-      followUp1Date: arrivalDate,
-      followUp2Date: departureDate,
-      followUp3Date: null,
-    };
-  }
-
-  const stayDays = Math.max(1, Math.round((depMs - arrMs) / MS_PER_DAY));
-  const isLongStay = stayDays > 7;
-  const followUp1Date = stayDays >= 2 ? addUtcDays(arrivalDate, 1) : arrivalDate;
-  const preDepartureDate = stayDays >= 2 ? addUtcDays(departureDate, -1) : departureDate;
-
-  if (isLongStay) {
-    const midOffset = Math.max(2, Math.floor(stayDays / 2));
-    const followUp2Date = addUtcDays(arrivalDate, midOffset);
-    return {
-      stayDays,
-      isLongStay: true,
-      followUp1Date,
-      followUp2Date,
-      followUp3Date: preDepartureDate,
-    };
-  }
-
-  return {
-    stayDays,
-    isLongStay: false,
-    followUp1Date,
-    followUp2Date: preDepartureDate,
-    followUp3Date: null,
-  };
-};
 
 export type GuestStayStatus = 'Expected' | 'In-House' | 'Due-Out' | 'Checked-Out';
 
@@ -546,14 +612,24 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
   users,
   currentUser,
   logoUrl,
+  followUpIntervals = DEFAULT_FOLLOW_UP_INTERVALS,
   canManageFollowUps,
   canViewAllFollowUps,
   canUpdateRemarks,
   canExportData = true,
   onAddFollowUp,
+  onBulkImportFollowUps,
   onUpdateFollowUp,
   onDeleteFollowUp,
+  onSaveFollowUpIntervals,
 }) => {
+  const activeIntervals = useMemo(
+    () => normalizeFollowUpIntervals(followUpIntervals),
+    [followUpIntervals]
+  );
+  const canConfigureIntervals =
+    currentUser.role === 'Admin' || currentUser.role === 'Front Office Manager';
+
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedGsaFilter, setSelectedGsaFilter] = useState<string>(
     canViewAllFollowUps ? 'All' : 'MY_GUESTS'
@@ -563,6 +639,22 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
   const [editingRecord, setEditingRecord] = useState<GuestFollowUp | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [savingKey, setSavingKey] = useState<string | null>(null);
+
+  // CSV Bulk Import Modal State
+  const [isCsvModalOpen, setIsCsvModalOpen] = useState(false);
+  const [csvFileName, setCsvFileName] = useState('');
+  const [csvRawText, setCsvRawText] = useState('');
+  const [csvFallbackGsaId, setCsvFallbackGsaId] = useState('');
+  const [csvRows, setCsvRows] = useState<ParsedCsvPreviewRow[]>([]);
+  const [csvParseError, setCsvParseError] = useState<string | null>(null);
+  const [isImportingCsv, setIsImportingCsv] = useState(false);
+  const csvFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Admin Interval Settings Modal State
+  const [isIntervalModalOpen, setIsIntervalModalOpen] = useState(false);
+  const [draftIntervals, setDraftIntervals] = useState<FollowUpIntervalConfig>(activeIntervals);
+  const [recalculatePending, setRecalculatePending] = useState(true);
+  const [isSavingIntervals, setIsSavingIntervals] = useState(false);
 
   // Modal Form State
   const [roomNumber, setRoomNumber] = useState('');
@@ -625,14 +717,22 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
   };
 
   const getRecordSlots = (record: GuestFollowUp): { key: SlotKey; title: string; entry: FollowUpEntry }[] => {
-    const schedule = computeFollowUpSchedule(record.arrivalDate, record.departureDate);
+    const schedule = computeFollowUpSchedule(
+      record.arrivalDate,
+      record.departureDate,
+      activeIntervals
+    );
+    const f1Label = formatFirstFollowUpLabel(activeIntervals.firstFollowUpDaysAfterArrival);
+    const f2MidLabel = formatSecondFollowUpLabel(activeIntervals);
+    const preDepLabel = formatPreDepLabel(activeIntervals.preDepartureDaysBefore);
+
     if (schedule.isLongStay) {
       return [
-        { key: 'followUp1', title: 'Follow-Up 1 · 2nd Day of Stay', entry: record.followUp1 },
-        { key: 'followUp2', title: 'Follow-Up 2 · Mid-Stay', entry: record.followUp2 },
+        { key: 'followUp1', title: `Follow-Up 1 · ${f1Label}`, entry: record.followUp1 },
+        { key: 'followUp2', title: `Follow-Up 2 · ${f2MidLabel}`, entry: record.followUp2 },
         {
           key: 'followUp3',
-          title: 'Follow-Up 3 · Day Before Departure',
+          title: `Follow-Up 3 · ${preDepLabel}`,
           entry: record.followUp3 || {
             date: schedule.followUp3Date || record.departureDate,
             done: false,
@@ -642,8 +742,8 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
       ];
     }
     return [
-      { key: 'followUp1', title: 'Follow-Up 1 · 2nd Day of Stay', entry: record.followUp1 },
-      { key: 'followUp2', title: 'Follow-Up 2 · Day Before Departure', entry: record.followUp2 },
+      { key: 'followUp1', title: `Follow-Up 1 · ${f1Label}`, entry: record.followUp1 },
+      { key: 'followUp2', title: `Follow-Up 2 · ${preDepLabel}`, entry: record.followUp2 },
     ];
   };
 
@@ -739,9 +839,230 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
   };
 
   const modalSchedulePreview = useMemo(
-    () => computeFollowUpSchedule(arrivalDate, departureDate),
-    [arrivalDate, departureDate]
+    () => computeFollowUpSchedule(arrivalDate, departureDate, activeIntervals),
+    [arrivalDate, departureDate, activeIntervals]
   );
+
+  // Re-parse CSV whenever raw text, fallback GSA, or active intervals change
+  useEffect(() => {
+    if (!csvRawText.trim()) {
+      setCsvRows([]);
+      setCsvParseError(null);
+      return;
+    }
+
+    const matrix = parseCsvText(csvRawText);
+    if (matrix.length < 2) {
+      setCsvRows([]);
+      setCsvParseError('CSV must contain a header row and at least one guest row.');
+      return;
+    }
+
+    const rawHeaders = matrix[0].map((h) => h.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_'));
+    const findCol = (aliases: string[]) => rawHeaders.findIndex((h) => aliases.includes(h));
+
+    const colRoom = findCol(['room_number', 'room', 'room_no', 'villa', 'villa_no', 'villa_number']);
+    const colRoomMove = findCol(['room_move', 'roommove', 'move']);
+    const colGuest = findCol(['guest_name', 'guest', 'name', 'guest_names', 'full_name']);
+    const colArrival = findCol(['arrival_date', 'arrival', 'arr', 'check_in', 'checkin']);
+    const colDeparture = findCol(['departure_date', 'departure', 'dep', 'check_out', 'checkout']);
+    const colGsa = findCol(['assigned_gsa', 'gsa', 'gsa_name', 'assigned_to']);
+    const colContacts = findCol(['contacts_taken', 'contacts', 'contact_taken']);
+    const colRemarks = findCol(['remarks', 'remark', 'notes', 'note', 'comments']);
+
+    const missing: string[] = [];
+    if (colGuest === -1) missing.push('guest_name');
+    if (colArrival === -1) missing.push('arrival_date');
+    if (colDeparture === -1) missing.push('departure_date');
+
+    if (missing.length > 0) {
+      setCsvRows([]);
+      setCsvParseError(
+        `Missing required column(s): ${missing.join(', ')}. Download the sample CSV template for expected headers.`
+      );
+      return;
+    }
+
+    setCsvParseError(null);
+    const fallbackGsa = assignableGsas.find((u) => u.id === csvFallbackGsaId);
+
+    const parsed: ParsedCsvPreviewRow[] = matrix.slice(1).map((cells, idx) => {
+      const rowNumber = idx + 2;
+      const room = colRoom >= 0 ? (cells[colRoom] || '').trim() : '';
+      const move = colRoomMove >= 0 ? (cells[colRoomMove] || '').trim() : '';
+      const guest = (cells[colGuest] || '').trim();
+      const rawArr = (cells[colArrival] || '').trim();
+      const rawDep = (cells[colDeparture] || '').trim();
+      const rawGsa = colGsa >= 0 ? (cells[colGsa] || '').trim() : '';
+      const contacts = colContacts >= 0 ? parseContactsBoolean(cells[colContacts]) : false;
+      const remarks = colRemarks >= 0 ? (cells[colRemarks] || '').trim() : '';
+
+      const arrIso = parseFlexibleDateToIso(rawArr);
+      const depIso = parseFlexibleDateToIso(rawDep);
+
+      let error: string | undefined;
+      if (!guest) {
+        error = 'Missing guest name';
+      } else if (!arrIso) {
+        error = `Invalid arrival date "${rawArr}"`;
+      } else if (!depIso) {
+        error = `Invalid departure date "${rawDep}"`;
+      } else {
+        const aMs = parseUtcDate(arrIso);
+        const dMs = parseUtcDate(depIso);
+        if (aMs !== null && dMs !== null && dMs < aMs) {
+          error = 'Departure is before arrival';
+        }
+      }
+
+      let matchedGsa: User | undefined;
+      let warning: string | undefined;
+      if (rawGsa && rawGsa.toLowerCase() !== 'unassigned') {
+        const needle = rawGsa.toLowerCase();
+        matchedGsa = assignableGsas.find(
+          (u) =>
+            u.name.trim().toLowerCase() === needle ||
+            u.username.trim().toLowerCase() === needle
+        );
+        if (!matchedGsa) {
+          warning = `GSA "${rawGsa}" not matched`;
+        }
+      }
+
+      const resolvedGsa = matchedGsa || fallbackGsa;
+      const schedule =
+        arrIso && depIso
+          ? computeFollowUpSchedule(arrIso, depIso, activeIntervals)
+          : { stayDays: 1, isLongStay: false, followUp1Date: '', followUp2Date: '', followUp3Date: null };
+
+      return {
+        rowNumber,
+        roomNumber: room,
+        roomMove: move,
+        guestName: guest,
+        arrivalDate: arrIso || rawArr,
+        departureDate: depIso || rawDep,
+        assignedGsaId: resolvedGsa?.id,
+        assignedGsaName: resolvedGsa ? resolvedGsa.name : 'Unassigned',
+        contactsTaken: contacts,
+        remarks,
+        stayDays: schedule.stayDays,
+        followUpCount: schedule.isLongStay ? 3 : 2,
+        error,
+        warning,
+      };
+    });
+
+    setCsvRows(parsed);
+  }, [csvRawText, csvFallbackGsaId, assignableGsas, activeIntervals]);
+
+  const validCsvRows = useMemo(() => csvRows.filter((r) => !r.error), [csvRows]);
+
+  const handleOpenCsvModal = () => {
+    setCsvFileName('');
+    setCsvRawText('');
+    setCsvRows([]);
+    setCsvParseError(null);
+    setCsvFallbackGsaId('');
+    setIsCsvModalOpen(true);
+  };
+
+  const handleCsvFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCsvFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = () => {
+      setCsvRawText(typeof reader.result === 'string' ? reader.result : '');
+    };
+    reader.readAsText(file);
+  };
+
+  const handleDownloadCsvTemplate = () => {
+    const today = getLocalTodayIso();
+    const depShort = addUtcDays(today, 5);
+    const depLong = addUtcDays(today, 10);
+    const sampleGsa = assignableGsas[0]?.name || 'ANAR';
+    const lines = [
+      'room_number,room_move,guest_name,arrival_date,departure_date,assigned_gsa,contacts_taken,remarks',
+      `104,,Mr. Oliver & Mrs. Clara Bennett,${today},${depShort},${sampleGsa},Yes,VIP anniversary stay`,
+      `208,208 -> 305,Ms. Elena Rostova,${today},${depLong},${sampleGsa},No,Vegetarian meal preference`,
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'follow_up_import_template.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleConfirmCsvImport = async () => {
+    if (!canManageFollowUps || validCsvRows.length === 0) return;
+    setIsImportingCsv(true);
+    try {
+      const payloads: Omit<GuestFollowUp, 'id' | 'createdAt' | 'updatedAt'>[] = validCsvRows.map(
+        (r) => {
+          const schedule = computeFollowUpSchedule(r.arrivalDate, r.departureDate, activeIntervals);
+          return {
+            roomNumber: r.roomNumber,
+            roomMove: r.roomMove,
+            guestName: r.guestName,
+            arrivalDate: r.arrivalDate,
+            departureDate: r.departureDate,
+            contactsTaken: r.contactsTaken,
+            remarks: r.remarks,
+            assignedGsaId: r.assignedGsaId,
+            assignedGsaName: r.assignedGsaName,
+            assignedBy: r.assignedGsaId ? currentUser.name : undefined,
+            followUp1: { date: schedule.followUp1Date, done: false, remarks: '' },
+            followUp2: { date: schedule.followUp2Date, done: false, remarks: '' },
+            followUp3: schedule.isLongStay
+              ? { date: schedule.followUp3Date || r.departureDate, done: false, remarks: '' }
+              : null,
+            createdBy: currentUser.name,
+          };
+        }
+      );
+
+      if (onBulkImportFollowUps) {
+        await onBulkImportFollowUps(payloads);
+      } else {
+        for (const p of payloads) {
+          await onAddFollowUp(p);
+        }
+      }
+
+      setIsCsvModalOpen(false);
+      setCsvRawText('');
+      setCsvRows([]);
+      setCsvFileName('');
+    } catch (err: any) {
+      setCsvParseError(err?.message || 'Failed to import CSV rows.');
+    } finally {
+      setIsImportingCsv(false);
+    }
+  };
+
+  const handleOpenIntervalModal = () => {
+    setDraftIntervals(activeIntervals);
+    setRecalculatePending(true);
+    setIsIntervalModalOpen(true);
+  };
+
+  const handleSaveIntervals = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canConfigureIntervals || !onSaveFollowUpIntervals) return;
+    setIsSavingIntervals(true);
+    try {
+      await onSaveFollowUpIntervals(normalizeFollowUpIntervals(draftIntervals), recalculatePending);
+      setIsIntervalModalOpen(false);
+    } finally {
+      setIsSavingIntervals(false);
+    }
+  };
 
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -761,7 +1082,7 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
 
     const selectedGsa = users.find((u) => u.id === assignedGsaId);
     const assignedGsaName = selectedGsa ? selectedGsa.name : 'Unassigned';
-    const schedule = computeFollowUpSchedule(arrivalDate, departureDate);
+    const schedule = computeFollowUpSchedule(arrivalDate, departureDate, activeIntervals);
 
     setIsSubmitting(true);
     try {
@@ -985,7 +1306,7 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
       );
 
       sortedGuests.forEach((r) => {
-        const schedule = computeFollowUpSchedule(r.arrivalDate, r.departureDate);
+        const schedule = computeFollowUpSchedule(r.arrivalDate, r.departureDate, activeIntervals);
         const guestStatus = getGuestStayStatus(r.arrivalDate, r.departureDate, todayIso);
         const isArrivalToday = r.arrivalDate === todayIso;
         const isDepartureToday = r.departureDate === todayIso;
@@ -1047,7 +1368,7 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
           cellWithHighlight(formatSlotCell(r.followUp1)),
           cellWithHighlight(formatSlotCell(r.followUp2)),
           cellWithHighlight(
-            schedule.isLongStay ? formatSlotCell(r.followUp3) : 'N/A (<=7 nights)'
+            schedule.isLongStay ? formatSlotCell(r.followUp3) : `N/A (<=${activeIntervals.longStayThresholdDays} nights)`
           ),
         ]);
       });
@@ -1064,9 +1385,9 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
         'Stay Period',
         'Contacts',
         'Remarks',
-        'Follow-Up 1 (Day 2)',
+        `Follow-Up 1 (+${activeIntervals.firstFollowUpDaysAfterArrival}d)`,
         'Follow-Up 2',
-        'Follow-Up 3 (Pre-Dep)',
+        `Follow-Up 3 (-${activeIntervals.preDepartureDaysBefore}d Dep)`,
       ]],
       body,
       headStyles: { fillColor: [0, 139, 139], fontSize: 7.5 },
@@ -1098,10 +1419,31 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
             Follow Up Tracker
           </h2>
           <p className="text-gray-500 text-sm mt-0.5">
-            Scheduled guest check-ins · ≤7 nights: Day 2 &amp; Day Before Departure · &gt;7 nights: Day 2, Mid-Stay &amp; Day Before Departure
+            Scheduled guest check-ins · ≤{activeIntervals.longStayThresholdDays} nights: {formatFirstFollowUpLabel(activeIntervals.firstFollowUpDaysAfterArrival)} &amp; {formatPreDepLabel(activeIntervals.preDepartureDaysBefore)} · &gt;{activeIntervals.longStayThresholdDays} nights: {formatFirstFollowUpLabel(activeIntervals.firstFollowUpDaysAfterArrival)}, {formatSecondFollowUpLabel(activeIntervals)} &amp; {formatPreDepLabel(activeIntervals.preDepartureDaysBefore)}
           </p>
         </div>
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {canConfigureIntervals && onSaveFollowUpIntervals && (
+            <button
+              type="button"
+              onClick={handleOpenIntervalModal}
+              className="flex items-center gap-2 bg-white border border-gray-200 text-gray-700 px-3.5 py-2.5 rounded-xl font-semibold text-sm hover:bg-gray-50 hover:text-nova-teal transition-colors whitespace-nowrap"
+              title="Configure default follow-up intervals"
+            >
+              <SlidersHorizontal size={17} />
+              Intervals
+            </button>
+          )}
+          {canManageFollowUps && (
+            <button
+              type="button"
+              onClick={handleOpenCsvModal}
+              className="flex items-center gap-2 bg-white border border-gray-200 text-gray-700 px-3.5 py-2.5 rounded-xl font-semibold text-sm hover:bg-gray-50 hover:text-nova-teal transition-colors whitespace-nowrap"
+            >
+              <Upload size={17} />
+              Import CSV
+            </button>
+          )}
           {canExportData && (
             <button
               type="button"
@@ -1248,7 +1590,11 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
       ) : (
         <div className="space-y-4">
           {filteredFollowUps.map((record) => {
-            const schedule = computeFollowUpSchedule(record.arrivalDate, record.departureDate);
+            const schedule = computeFollowUpSchedule(
+              record.arrivalDate,
+              record.departureDate,
+              activeIntervals
+            );
             const stayStatus = getGuestStayStatus(record.arrivalDate, record.departureDate, todayIso);
             const slots = getRecordSlots(record);
             const isAssignedToMe = isGuestAssignedToUser(record, currentUser);
@@ -1514,23 +1860,31 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-gray-600 tabular-nums">
                   <div className="bg-white p-2.5 rounded-lg border border-gray-200">
-                    <span className="block font-semibold text-gray-800">1. 2nd Day of Stay</span>
+                    <span className="block font-semibold text-gray-800">
+                      1. {formatFirstFollowUpLabel(activeIntervals.firstFollowUpDaysAfterArrival)}
+                    </span>
                     <span>{formatResortDate(modalSchedulePreview.followUp1Date)}</span>
                   </div>
                   {modalSchedulePreview.isLongStay ? (
                     <>
                       <div className="bg-white p-2.5 rounded-lg border border-gray-200">
-                        <span className="block font-semibold text-gray-800">2. Mid-Stay</span>
+                        <span className="block font-semibold text-gray-800">
+                          2. {formatSecondFollowUpLabel(activeIntervals)}
+                        </span>
                         <span>{formatResortDate(modalSchedulePreview.followUp2Date)}</span>
                       </div>
                       <div className="bg-white p-2.5 rounded-lg border border-gray-200">
-                        <span className="block font-semibold text-gray-800">3. Day Before Departure</span>
+                        <span className="block font-semibold text-gray-800">
+                          3. {formatPreDepLabel(activeIntervals.preDepartureDaysBefore)}
+                        </span>
                         <span>{formatResortDate(modalSchedulePreview.followUp3Date)}</span>
                       </div>
                     </>
                   ) : (
                     <div className="bg-white p-2.5 rounded-lg border border-gray-200">
-                      <span className="block font-semibold text-gray-800">2. Day Before Departure</span>
+                      <span className="block font-semibold text-gray-800">
+                        2. {formatPreDepLabel(activeIntervals.preDepartureDaysBefore)}
+                      </span>
                       <span>{formatResortDate(modalSchedulePreview.followUp2Date)}</span>
                     </div>
                   )}
@@ -1553,6 +1907,387 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
                   <Save size={16} />
                   {editingRecord ? 'Save Changes' : 'Save & Assign'}
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Import CSV Modal */}
+      {isCsvModalOpen && canManageFollowUps && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
+          <div className="bg-white w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="p-5 border-b border-gray-100 flex items-center justify-between bg-gray-50/70">
+              <div>
+                <h3 className="text-lg font-bold text-gray-900">Bulk Import Guests from CSV</h3>
+                <p className="text-xs text-gray-500">
+                  Upload a CSV file to import guests and auto-generate follow-up dates using current intervals.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCsvModalOpen(false)}
+                className="p-2 text-gray-400 hover:text-gray-600 transition-colors"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-gray-50 border border-gray-200">
+                <div className="text-xs text-gray-600 space-y-0.5">
+                  <p className="font-semibold text-gray-800">Expected CSV Columns</p>
+                  <p className="font-mono text-[11px] text-gray-600">
+                    room_number, room_move, guest_name*, arrival_date*, departure_date*, assigned_gsa, contacts_taken, remarks
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleDownloadCsvTemplate}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-200 text-xs font-semibold text-nova-teal hover:bg-teal-50 shrink-0"
+                >
+                  <Download size={14} />
+                  Download Sample CSV
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-gray-600">CSV File *</label>
+                  <input
+                    ref={csvFileInputRef}
+                    type="file"
+                    accept=".csv,text/csv"
+                    onChange={handleCsvFileChange}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => csvFileInputRef.current?.click()}
+                    className="w-full px-3 py-2 border border-dashed border-gray-300 rounded-lg text-sm text-gray-700 hover:border-nova-teal hover:bg-teal-50/30 transition-colors flex items-center justify-center gap-2"
+                  >
+                    <Upload size={16} className="text-nova-teal" />
+                    <span className="truncate">
+                      {csvFileName ? csvFileName : 'Choose .csv file...'}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-gray-600">
+                    Default GSA (when CSV GSA is blank/unmatched)
+                  </label>
+                  <select
+                    value={csvFallbackGsaId}
+                    onChange={(e) => setCsvFallbackGsaId(e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-nova-teal bg-white text-gray-900"
+                  >
+                    <option value="">Unassigned</option>
+                    {assignableGsas.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name} ({u.role})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {csvParseError && (
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-700 flex items-center gap-2">
+                  <AlertCircle size={16} className="shrink-0" />
+                  <span>{csvParseError}</span>
+                </div>
+              )}
+
+              {csvRows.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-gray-700 tabular-nums">
+                      Preview: {validCsvRows.length} valid · {csvRows.length - validCsvRows.length} invalid
+                    </span>
+                    <span className="text-gray-500">
+                      Supports YYYY-MM-DD, DD/MM/YYYY, or DD-MMM-YYYY dates
+                    </span>
+                  </div>
+                  <div className="border border-gray-200 rounded-xl overflow-x-auto max-h-64">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead className="bg-gray-50 text-gray-600 sticky top-0 border-b border-gray-200">
+                        <tr>
+                          <th className="py-2 px-2.5 font-semibold">Row</th>
+                          <th className="py-2 px-2.5 font-semibold">Room</th>
+                          <th className="py-2 px-2.5 font-semibold">Move</th>
+                          <th className="py-2 px-2.5 font-semibold">Guest Name</th>
+                          <th className="py-2 px-2.5 font-semibold">Arrival</th>
+                          <th className="py-2 px-2.5 font-semibold">Departure</th>
+                          <th className="py-2 px-2.5 font-semibold">GSA</th>
+                          <th className="py-2 px-2.5 font-semibold">Contacts</th>
+                          <th className="py-2 px-2.5 font-semibold">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {csvRows.map((row) => (
+                          <tr
+                            key={row.rowNumber}
+                            className={row.error ? 'bg-red-50/60' : 'bg-white'}
+                          >
+                            <td className="py-1.5 px-2.5 text-gray-500 tabular-nums">{row.rowNumber}</td>
+                            <td className="py-1.5 px-2.5 font-medium text-gray-800">{row.roomNumber || '-'}</td>
+                            <td className="py-1.5 px-2.5 text-gray-600">{row.roomMove || '-'}</td>
+                            <td className="py-1.5 px-2.5 font-medium text-gray-900">{row.guestName || '-'}</td>
+                            <td className="py-1.5 px-2.5 tabular-nums text-gray-700">{row.arrivalDate}</td>
+                            <td className="py-1.5 px-2.5 tabular-nums text-gray-700">{row.departureDate}</td>
+                            <td className="py-1.5 px-2.5 text-gray-700">{row.assignedGsaName}</td>
+                            <td className="py-1.5 px-2.5 text-gray-700">{row.contactsTaken ? 'Yes' : 'No'}</td>
+                            <td className="py-1.5 px-2.5">
+                              {row.error ? (
+                                <span className="text-red-700 font-semibold">{row.error}</span>
+                              ) : row.warning ? (
+                                <span className="text-amber-700 font-medium">
+                                  Ready ({row.followUpCount} FU · {row.warning})
+                                </span>
+                              ) : (
+                                <span className="text-emerald-700 font-semibold">
+                                  Ready ({row.followUpCount} FU)
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => setIsCsvModalOpen(false)}
+                  className="px-4 py-2 text-sm font-semibold text-gray-600 hover:text-gray-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isImportingCsv || validCsvRows.length === 0}
+                  onClick={handleConfirmCsvImport}
+                  className="inline-flex items-center gap-2 bg-nova-teal text-white px-5 py-2 rounded-xl text-sm font-semibold hover:bg-teal-700 transition-colors disabled:opacity-50"
+                >
+                  <Upload size={16} />
+                  {isImportingCsv
+                    ? 'Importing...'
+                    : `Import ${validCsvRows.length} ${validCsvRows.length === 1 ? 'Guest' : 'Guests'}`}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Admin Follow-Up Intervals Settings Modal */}
+      {isIntervalModalOpen && canConfigureIntervals && onSaveFollowUpIntervals && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
+          <div className="bg-white w-full max-w-xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="p-5 border-b border-gray-100 flex items-center justify-between bg-gray-50/70">
+              <div>
+                <h3 className="text-lg font-bold text-gray-900">Default Follow-Up Intervals</h3>
+                <p className="text-xs text-gray-500">
+                  Configure default timing for all scheduled guest follow-ups across the property.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsIntervalModalOpen(false)}
+                className="p-2 text-gray-400 hover:text-gray-600 transition-colors"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveIntervals} className="p-5 overflow-y-auto space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-gray-700">
+                    1st Follow-Up (Days After Arrival)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={14}
+                    value={draftIntervals.firstFollowUpDaysAfterArrival}
+                    onChange={(e) =>
+                      setDraftIntervals((prev) => ({
+                        ...prev,
+                        firstFollowUpDaysAfterArrival: Math.max(0, Math.min(14, Number(e.target.value) || 0)),
+                      }))
+                    }
+                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-nova-teal bg-white text-gray-900 tabular-nums"
+                  />
+                  <p className="text-[11px] text-gray-400">Default: 2 days after arrival</p>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-gray-700">
+                    Long-Stay Threshold (Nights)
+                  </label>
+                  <input
+                    type="number"
+                    min={2}
+                    max={30}
+                    value={draftIntervals.longStayThresholdDays}
+                    onChange={(e) =>
+                      setDraftIntervals((prev) => ({
+                        ...prev,
+                        longStayThresholdDays: Math.max(2, Math.min(30, Number(e.target.value) || 2)),
+                      }))
+                    }
+                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-nova-teal bg-white text-gray-900 tabular-nums"
+                  />
+                  <p className="text-[11px] text-gray-400">
+                    ≤{draftIntervals.longStayThresholdDays} nights: 2 follow-ups · &gt;{draftIntervals.longStayThresholdDays} nights: 3 follow-ups
+                  </p>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-gray-700">
+                    2nd Follow-Up (&gt;{draftIntervals.longStayThresholdDays} Nights)
+                  </label>
+                  <select
+                    value={draftIntervals.secondFollowUpMode}
+                    onChange={(e) =>
+                      setDraftIntervals((prev) => ({
+                        ...prev,
+                        secondFollowUpMode: e.target.value === 'fixed_days' ? 'fixed_days' : 'midpoint',
+                      }))
+                    }
+                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-nova-teal bg-white text-gray-900"
+                  >
+                    <option value="midpoint">Middle of Stay (50% of nights)</option>
+                    <option value="fixed_days">Fixed Days After Arrival</option>
+                  </select>
+                </div>
+
+                {draftIntervals.secondFollowUpMode === 'fixed_days' ? (
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-gray-700">
+                      2nd Follow-Up Days After Arrival
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={draftIntervals.secondFollowUpDaysAfterArrival}
+                      onChange={(e) =>
+                        setDraftIntervals((prev) => ({
+                          ...prev,
+                          secondFollowUpDaysAfterArrival: Math.max(1, Math.min(30, Number(e.target.value) || 1)),
+                        }))
+                      }
+                      className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-nova-teal bg-white text-gray-900 tabular-nums"
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-gray-700">
+                      Pre-Departure Follow-Up (Days Before Dep)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={14}
+                      value={draftIntervals.preDepartureDaysBefore}
+                      onChange={(e) =>
+                        setDraftIntervals((prev) => ({
+                          ...prev,
+                          preDepartureDaysBefore: Math.max(0, Math.min(14, Number(e.target.value) || 0)),
+                        }))
+                      }
+                      className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-nova-teal bg-white text-gray-900 tabular-nums"
+                    />
+                    <p className="text-[11px] text-gray-400">Default: 1 day before departure</p>
+                  </div>
+                )}
+
+                {draftIntervals.secondFollowUpMode === 'fixed_days' && (
+                  <div className="space-y-1 sm:col-span-2">
+                    <label className="text-xs font-semibold text-gray-700">
+                      Pre-Departure Follow-Up (Days Before Departure)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={14}
+                      value={draftIntervals.preDepartureDaysBefore}
+                      onChange={(e) =>
+                        setDraftIntervals((prev) => ({
+                          ...prev,
+                          preDepartureDaysBefore: Math.max(0, Math.min(14, Number(e.target.value) || 0)),
+                        }))
+                      }
+                      className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-nova-teal bg-white text-gray-900 tabular-nums"
+                    />
+                    <p className="text-[11px] text-gray-400">Default: 1 day before departure</p>
+                  </div>
+                )}
+              </div>
+
+              {/* Sample Preview */}
+              <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 space-y-1.5 text-xs text-gray-600 tabular-nums">
+                <p className="font-semibold text-gray-800">Schedule Preview (if arriving {formatResortDate(todayIso)})</p>
+                {(() => {
+                  const shortEx = computeFollowUpSchedule(todayIso, addUtcDays(todayIso, 5), draftIntervals);
+                  const longEx = computeFollowUpSchedule(todayIso, addUtcDays(todayIso, 10), draftIntervals);
+                  return (
+                    <>
+                      <p>
+                        5-night stay: 1st {formatResortDate(shortEx.followUp1Date)} · Pre-Dep {formatResortDate(shortEx.followUp2Date)}
+                      </p>
+                      <p>
+                        10-night stay: 1st {formatResortDate(longEx.followUp1Date)} · 2nd {formatResortDate(longEx.followUp2Date)} · Pre-Dep {formatResortDate(longEx.followUp3Date)}
+                      </p>
+                    </>
+                  );
+                })()}
+              </div>
+
+              <label className="flex items-start gap-2.5 text-xs text-gray-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={recalculatePending}
+                  onChange={(e) => setRecalculatePending(e.target.checked)}
+                  className="mt-0.5 rounded border-gray-300 text-nova-teal focus:ring-nova-teal"
+                />
+                <span>
+                  Also recalculate pending (not yet completed) follow-up dates for current In-House &amp; Expected guests
+                </span>
+              </label>
+
+              <div className="flex items-center justify-between gap-3 pt-3 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => setDraftIntervals({ ...DEFAULT_FOLLOW_UP_INTERVALS })}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-600 hover:text-nova-teal"
+                >
+                  <RotateCcw size={13} />
+                  Reset to Defaults
+                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setIsIntervalModalOpen(false)}
+                    className="px-4 py-2 text-sm font-semibold text-gray-600 hover:text-gray-800"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingIntervals}
+                    className="inline-flex items-center gap-2 bg-nova-teal text-white px-5 py-2 rounded-xl text-sm font-semibold hover:bg-teal-700 transition-colors disabled:opacity-50"
+                  >
+                    <Save size={16} />
+                    {isSavingIntervals ? 'Saving...' : 'Save Intervals'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>

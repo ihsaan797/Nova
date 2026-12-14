@@ -176,3 +176,11 @@ export interface GuestFollowUp {
   updatedAt: string;
 }
 
+export interface FollowUpIntervalConfig {
+  longStayThresholdDays: number;
+  firstFollowUpDaysAfterArrival: number;
+  secondFollowUpMode: 'midpoint' | 'fixed_days';
+  secondFollowUpDaysAfterArrival: number;
+  preDepartureDaysBefore: number;
+}
+

@@ -12,10 +12,17 @@ import { RepeaterGuests } from './components/RepeaterGuests';
 import { Reports } from './components/Reports';
 import { UserProfile } from './components/UserProfile';
 import { FollowUpTracker } from './components/FollowUpTracker';
-import { ShiftData, ShiftType, TaskCategory, Task, User, UserRole, ShiftAssignment, AppConfig, TaskTemplate, GuestRequest, RepeaterGuest, GuestFollowUp, UserRightsConfig, UserRightKey } from './types';
+import { ShiftData, ShiftType, TaskCategory, Task, User, UserRole, ShiftAssignment, AppConfig, TaskTemplate, GuestRequest, RepeaterGuest, GuestFollowUp, FollowUpIntervalConfig, UserRightsConfig, UserRightKey } from './types';
 import { Menu, LogOut, Bell, AlertCircle, X, RefreshCw } from 'lucide-react';
 import { supabase } from './services/supabaseClient';
 import { fetchUserRightsConfig, saveUserRightsConfig, hasUserRight, getInitialRightsConfig, getUserDisplayTitle } from './services/permissions';
+import {
+  getInitialFollowUpIntervals,
+  fetchFollowUpIntervals,
+  saveFollowUpIntervals,
+  computeFollowUpSchedule,
+  getLocalTodayIso,
+} from './services/followUpSettings';
 
 // --- Utils ---
 export const getOperationalDate = () => {
@@ -74,6 +81,7 @@ export const App: React.FC = () => {
     const [overdueRequests, setOverdueRequests] = useState<GuestRequest[]>([]);
     const [notifiedRequestIds, setNotifiedRequestIds] = useState<Set<string>>(new Set());
     const [rightsConfig, setRightsConfig] = useState<UserRightsConfig>(getInitialRightsConfig);
+    const [followUpIntervals, setFollowUpIntervals] = useState<FollowUpIntervalConfig>(getInitialFollowUpIntervals);
 
     const [currentShift, setCurrentShift] = useState<ShiftData>({
         id: 's1',
@@ -384,6 +392,12 @@ export const App: React.FC = () => {
                 return newConfig;
               });
             }
+
+            const fetchedIntervals = await fetchFollowUpIntervals();
+            setFollowUpIntervals(prev => {
+                if (JSON.stringify(prev) === JSON.stringify(fetchedIntervals)) return prev;
+                return fetchedIntervals;
+            });
 
             setLastUpdated(new Date());
         } catch (err) {
@@ -860,6 +874,140 @@ export const App: React.FC = () => {
         }
     };
 
+    const handleBulkImportFollowUps = async (
+        payloads: Omit<GuestFollowUp, 'id' | 'createdAt' | 'updatedAt'>[]
+    ) => {
+        if (!payloads.length) return;
+        try {
+            const nowIso = new Date().toISOString();
+            const createdRecords: GuestFollowUp[] = [];
+            const dbRows = payloads.map((payload, idx) => {
+                const newId = typeof crypto !== 'undefined' && crypto.randomUUID
+                    ? crypto.randomUUID()
+                    : `fu-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`;
+                createdRecords.push({
+                    ...payload,
+                    id: newId,
+                    createdAt: nowIso,
+                    updatedAt: nowIso,
+                });
+                return {
+                    id: newId,
+                    room_number: payload.roomNumber,
+                    room_move: payload.roomMove || '',
+                    guest_name: payload.guestName,
+                    arrival_date: payload.arrivalDate,
+                    departure_date: payload.departureDate,
+                    contacts_taken: Boolean(payload.contactsTaken),
+                    remarks: payload.remarks || '',
+                    assigned_gsa_id: payload.assignedGsaId || null,
+                    assigned_gsa_name: payload.assignedGsaName || 'Unassigned',
+                    assigned_by: payload.assignedBy || null,
+                    follow_up_1_date: payload.followUp1.date,
+                    follow_up_1_done: payload.followUp1.done,
+                    follow_up_1_remarks: payload.followUp1.remarks || '',
+                    follow_up_1_updated_by: payload.followUp1.updatedBy || null,
+                    follow_up_1_updated_at: payload.followUp1.updatedAt || null,
+                    follow_up_2_date: payload.followUp2.date,
+                    follow_up_2_done: payload.followUp2.done,
+                    follow_up_2_remarks: payload.followUp2.remarks || '',
+                    follow_up_2_updated_by: payload.followUp2.updatedBy || null,
+                    follow_up_2_updated_at: payload.followUp2.updatedAt || null,
+                    follow_up_3_date: payload.followUp3 ? payload.followUp3.date : null,
+                    follow_up_3_done: payload.followUp3 ? payload.followUp3.done : false,
+                    follow_up_3_remarks: payload.followUp3 ? (payload.followUp3.remarks || '') : '',
+                    follow_up_3_updated_by: payload.followUp3?.updatedBy || null,
+                    follow_up_3_updated_at: payload.followUp3?.updatedAt || null,
+                    created_by: payload.createdBy || null,
+                    created_at: nowIso,
+                    updated_at: nowIso,
+                };
+            });
+
+            const { error } = await supabase.from('guest_follow_ups').insert(dbRows);
+            if (error) throw error;
+
+            setFollowUps(prev => [...createdRecords, ...prev]);
+        } catch (err: any) {
+            console.error("Error bulk importing follow-up guests:", err);
+            throw err;
+        }
+    };
+
+    const handleSaveFollowUpIntervals = async (
+        newIntervals: FollowUpIntervalConfig,
+        recalculatePending: boolean
+    ): Promise<boolean> => {
+        const saved = await saveFollowUpIntervals(newIntervals);
+        setFollowUpIntervals(newIntervals);
+
+        if (recalculatePending) {
+            const todayIso = getLocalTodayIso();
+            const nowIso = new Date().toISOString();
+            const updatedLocalMap = new Map<string, Partial<GuestFollowUp>>();
+            const dbTasks: PromiseLike<any>[] = [];
+
+            followUps.forEach((record) => {
+                if (record.departureDate < todayIso) return;
+                const schedule = computeFollowUpSchedule(record.arrivalDate, record.departureDate, newIntervals);
+                const dbUpdates: Record<string, any> = {};
+                const localUpdates: Partial<GuestFollowUp> = {};
+
+                if (!record.followUp1.done && record.followUp1.date !== schedule.followUp1Date) {
+                    const nextF1 = { ...record.followUp1, date: schedule.followUp1Date };
+                    localUpdates.followUp1 = nextF1;
+                    dbUpdates.follow_up_1_date = schedule.followUp1Date;
+                }
+                if (!record.followUp2.done && record.followUp2.date !== schedule.followUp2Date) {
+                    const nextF2 = { ...record.followUp2, date: schedule.followUp2Date };
+                    localUpdates.followUp2 = nextF2;
+                    dbUpdates.follow_up_2_date = schedule.followUp2Date;
+                }
+                if (schedule.isLongStay) {
+                    const nextF3Date = schedule.followUp3Date || record.departureDate;
+                    if (!record.followUp3) {
+                        const nextF3 = { date: nextF3Date, done: false, remarks: '' };
+                        localUpdates.followUp3 = nextF3;
+                        dbUpdates.follow_up_3_date = nextF3Date;
+                        dbUpdates.follow_up_3_done = false;
+                        dbUpdates.follow_up_3_remarks = '';
+                    } else if (!record.followUp3.done && record.followUp3.date !== nextF3Date) {
+                        const nextF3 = { ...record.followUp3, date: nextF3Date };
+                        localUpdates.followUp3 = nextF3;
+                        dbUpdates.follow_up_3_date = nextF3Date;
+                    }
+                } else if (record.followUp3 && !record.followUp3.done) {
+                    localUpdates.followUp3 = null;
+                    dbUpdates.follow_up_3_date = null;
+                    dbUpdates.follow_up_3_done = false;
+                    dbUpdates.follow_up_3_remarks = '';
+                    dbUpdates.follow_up_3_updated_by = null;
+                    dbUpdates.follow_up_3_updated_at = null;
+                }
+
+                if (Object.keys(dbUpdates).length > 0) {
+                    dbUpdates.updated_at = nowIso;
+                    updatedLocalMap.set(record.id, localUpdates);
+                    dbTasks.push(
+                        supabase.from('guest_follow_ups').update(dbUpdates).eq('id', record.id)
+                    );
+                }
+            });
+
+            if (dbTasks.length > 0) {
+                await Promise.all(dbTasks);
+                setFollowUps(prev =>
+                    prev.map(item => {
+                        const patch = updatedLocalMap.get(item.id);
+                        return patch ? { ...item, ...patch, updatedAt: nowIso } : item;
+                    })
+                );
+            }
+        }
+
+        return saved;
+    };
+
     const handleAddCategory = async (name: string) => {
         try {
             const { error } = await supabase.from('task_categories').insert([{ name }]);
@@ -1057,6 +1205,7 @@ export const App: React.FC = () => {
                                     users={users}
                                     currentUser={currentUser}
                                     logoUrl={appConfig.logoUrl}
+                                    followUpIntervals={followUpIntervals}
                                     canManageFollowUps={hasUserRight(currentUser, 'action_manage_follow_ups', rightsConfig)}
                                     canViewAllFollowUps={
                                         currentUser.role === 'Admin' ||
@@ -1067,8 +1216,10 @@ export const App: React.FC = () => {
                                     canUpdateRemarks={hasUserRight(currentUser, 'action_update_follow_up_remarks', rightsConfig)}
                                     canExportData={hasUserRight(currentUser, 'action_export_data', rightsConfig)}
                                     onAddFollowUp={handleAddFollowUp}
+                                    onBulkImportFollowUps={handleBulkImportFollowUps}
                                     onUpdateFollowUp={handleUpdateFollowUp}
                                     onDeleteFollowUp={handleDeleteFollowUp}
+                                    onSaveFollowUpIntervals={handleSaveFollowUpIntervals}
                                 />
                             );
                             case 'checklist': return (
