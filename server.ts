@@ -12,7 +12,90 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
+const rawPostgrestUrl = process.env.POSTGREST_URL || 'http://167.86.89.188:4001';
+const postgrestBaseUrl = (() => {
+  const parsed = new URL(rawPostgrestUrl);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Invalid POSTGREST_URL protocol');
+  }
+  return parsed.toString().replace(/\/$/, '');
+})();
+
+const ALLOWED_TABLES = new Set([
+  'users',
+  'task_templates',
+  'task_categories',
+  'occupancy',
+  'completed_shifts',
+  'guest_requests',
+  'repeater_guests',
+  'settings',
+]);
+
 app.use(express.json({ limit: '10mb' }));
+
+// Health check for Supabase Lite PostgREST connection
+app.get('/api/health/db', async (_req, res) => {
+  try {
+    const upstream = await fetch(`${postgrestBaseUrl}/`, { method: 'GET' });
+    return res.status(upstream.ok ? 200 : 502).json({
+      ok: upstream.ok,
+      status: upstream.status,
+    });
+  } catch (error: any) {
+    console.error('Database health check failed:', error);
+    return res.status(502).json({ ok: false, error: 'Database unreachable' });
+  }
+});
+
+// Same-origin PostgREST proxy for Supabase Lite (avoids browser Mixed Content & strips dummy client auth headers)
+app.all('/api/supabase/rest/v1/{*splat}', async (req, res) => {
+  try {
+    const rawSplat = (req.params as { splat?: string | string[] }).splat;
+    const tablePath = (Array.isArray(rawSplat) ? rawSplat.join('/') : String(rawSplat || '')).replace(/^\/+|\/+$/g, '');
+
+    if (!ALLOWED_TABLES.has(tablePath)) {
+      return res.status(403).json({ error: 'Table access not permitted' });
+    }
+
+    const qIdx = req.originalUrl.indexOf('?');
+    const queryStr = qIdx >= 0 ? req.originalUrl.slice(qIdx) : '';
+    const targetUrl = new URL(`${postgrestBaseUrl}/${tablePath}${queryStr}`);
+
+    const headers: Record<string, string> = {};
+    const safeForwardHeaders = ['accept', 'content-type', 'prefer', 'range', 'range-unit', 'accept-profile', 'content-profile'];
+    for (const h of safeForwardHeaders) {
+      const val = req.headers[h];
+      if (typeof val === 'string' && val.length > 0) {
+        headers[h] = val;
+      }
+    }
+
+    if (process.env.POSTGREST_API_KEY) {
+      headers['apikey'] = process.env.POSTGREST_API_KEY;
+      headers['authorization'] = `Bearer ${process.env.POSTGREST_API_KEY}`;
+    }
+
+    const hasBody = req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH';
+    const upstreamResponse = await fetch(targetUrl.toString(), {
+      method: req.method,
+      headers,
+      body: hasBody && req.body !== undefined ? JSON.stringify(req.body) : undefined,
+    });
+
+    const passResponseHeaders = ['content-type', 'content-range', 'location', 'preference-applied', 'content-profile'];
+    for (const h of passResponseHeaders) {
+      const val = upstreamResponse.headers.get(h);
+      if (val) res.setHeader(h, val);
+    }
+
+    const responseBuffer = Buffer.from(await upstreamResponse.arrayBuffer());
+    return res.status(upstreamResponse.status).send(responseBuffer);
+  } catch (error: any) {
+    console.error('PostgREST proxy error:', error);
+    return res.status(502).json({ error: 'Failed to reach database service' });
+  }
+});
 
 // Server-side Google GenAI initialization with User-Agent header
 const apiKey = process.env.GEMINI_API_KEY || process.env.API_KEY;
@@ -71,7 +154,7 @@ Tone: Professional, warm, resort-hospitality style.
       res.setHeader('Connection', 'keep-alive');
 
       const responseStream = await ai.models.generateContentStream({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-4-hydrogen',
         contents: prompt,
       });
 
@@ -85,7 +168,7 @@ Tone: Professional, warm, resort-hospitality style.
     }
 
     const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
+      model: 'gemini-4-hydrogen',
       contents: prompt,
     });
 
@@ -110,7 +193,7 @@ Keep it under 15 words.
     `;
 
     const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
+      model: 'gemini-4-hydrogen',
       contents: prompt,
     });
 
@@ -124,7 +207,7 @@ Keep it under 15 words.
 // General Streaming endpoint
 app.post('/api/gemini/stream', async (req, res) => {
   try {
-    const { prompt, model = 'gemini-3.8-flash' } = req.body;
+    const { prompt, model = 'gemini-4-hydrogen' } = req.body;
     if (!prompt) {
       return res.status(400).json({ error: 'Missing prompt' });
     }
@@ -156,7 +239,7 @@ app.post('/api/gemini/stream', async (req, res) => {
 async function startServer() {
   if (process.env.NODE_ENV === 'production') {
     app.use(express.static(path.resolve(__dirname, 'dist')));
-    app.get('*', (_req, res) => {
+    app.get('/{*splat}', (_req, res) => {
       res.sendFile(path.resolve(__dirname, 'dist', 'index.html'));
     });
   } else {

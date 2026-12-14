@@ -292,43 +292,15 @@ export const App: React.FC = () => {
         fetchAllData();
     }, []);
 
-    // Live Sync Mode: Real-time subscriptions & gentle background sync
+    // Live Sync Mode: Background polling sync (compatible with Supabase Lite PostgREST)
     useEffect(() => {
         if (!isLiveSyncEnabled) return;
 
-        // Set up real-time postgres changes subscription across operational tables
-        const channel = supabase
-            .channel('hub_live_sync_realtime')
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'guest_requests' }, () => {
-                fetchAllData(true);
-            })
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'repeater_guests' }, () => {
-                fetchAllData(true);
-            })
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'completed_shifts' }, () => {
-                fetchAllData(true);
-            })
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'occupancy' }, () => {
-                fetchAllData(true);
-            })
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'settings' }, () => {
-                fetchAllData(true);
-            })
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'users' }, () => {
-                fetchAllData(true);
-            })
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'task_templates' }, () => {
-                fetchAllData(true);
-            })
-            .subscribe();
-
-        // Background sync every 20s as reliable fallback for connection drops
         const pollInterval = setInterval(() => {
             fetchAllData(true);
-        }, 20000);
+        }, 15000);
 
         return () => {
-            supabase.removeChannel(channel);
             clearInterval(pollInterval);
         };
     }, [isLiveSyncEnabled]);
