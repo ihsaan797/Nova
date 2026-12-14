@@ -1,5 +1,5 @@
 import React from 'react';
-import { LayoutDashboard, CheckSquare, History, Settings, LifeBuoy, BarChart3, Users, Briefcase, ListChecks, BellRing, X, ClipboardList, Star, UserCircle } from 'lucide-react';
+import { LayoutDashboard, CheckSquare, History, Settings, LifeBuoy, BarChart3, Users, Briefcase, ListChecks, BellRing, X, ClipboardList, Star, UserCircle, UserCheck } from 'lucide-react';
 import { UserRole, AppConfig, User, UserRightsConfig, UserRightKey } from '../types';
 import { hasUserRight } from '../services/permissions';
 
@@ -36,6 +36,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'dashboard', label: 'My Dashboard', icon: <LayoutDashboard size={20} />, requiredRight: 'view_dashboard' },
     { id: 'guest-requests', label: 'Guest Requests', icon: <BellRing size={20} />, requiredRight: 'view_guest_requests' },
     { id: 'repeater-guests', label: 'Repeater Guests', icon: <Star size={20} />, requiredRight: 'view_repeater_guests' },
+    { id: 'follow-up-tracker', label: 'Follow Up Tracker', icon: <UserCheck size={20} />, requiredRight: 'view_follow_up_tracker' },
     { id: 'checklist', label: 'Shift Check List', icon: <CheckSquare size={20} />, requiredRight: 'view_checklist' },
     { id: 'checklist-history', label: 'Checklist History', icon: <ClipboardList size={20} />, requiredRight: 'view_checklist_history' },
     { id: 'reports', label: 'Reports', icon: <BarChart3 size={20} />, requiredRight: 'view_reports' },

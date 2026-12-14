@@ -284,6 +284,8 @@ export const UserManagement: React.FC<UserManagementProps> = ({
           'view_dashboard',
           'view_guest_requests',
           'view_repeater_guests',
+          'view_follow_up_tracker',
+          'view_all_follow_ups',
           'view_checklist',
           'view_checklist_history',
           'view_reports',
@@ -293,6 +295,8 @@ export const UserManagement: React.FC<UserManagementProps> = ({
           'action_manage_tasks',
           'action_manage_requests',
           'action_manage_repeater',
+          'action_manage_follow_ups',
+          'action_update_follow_up_remarks',
           'action_export_data'
         ]);
         break;
@@ -301,11 +305,13 @@ export const UserManagement: React.FC<UserManagementProps> = ({
           'view_dashboard',
           'view_guest_requests',
           'view_repeater_guests',
+          'view_follow_up_tracker',
           'view_checklist',
           'view_checklist_history',
           'view_reports',
           'action_submit_shift',
           'action_manage_requests',
+          'action_update_follow_up_remarks',
           'action_export_data'
         ]);
         break;
@@ -314,6 +320,7 @@ export const UserManagement: React.FC<UserManagementProps> = ({
           'view_dashboard',
           'view_guest_requests',
           'view_repeater_guests',
+          'view_follow_up_tracker',
           'view_checklist_history',
           'view_reports'
         ]);

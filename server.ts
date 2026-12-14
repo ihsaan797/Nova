@@ -2,7 +2,6 @@ import express from 'express';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI } from '@google/genai';
 
 dotenv.config();
 
@@ -28,6 +27,7 @@ const ALLOWED_TABLES = new Set([
   'completed_shifts',
   'guest_requests',
   'repeater_guests',
+  'guest_follow_ups',
   'settings',
 ]);
 
@@ -127,9 +127,10 @@ app.all('/api/supabase/rest/v1/{*splat}', async (req, res) => {
   }
 });
 
-function getGeminiClient(): GoogleGenAI | null {
+async function getGeminiClient() {
   const apiKey = (process.env.GEMINI_API_KEY || process.env.API_KEY || '').trim();
   if (!apiKey) return null;
+  const { GoogleGenAI } = await import('@google/genai');
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
@@ -155,7 +156,7 @@ function getGeminiErrorStatusAndMessage(error: any, fallbackMessage: string) {
 // Gemini Handover Summary endpoint
 app.post('/api/gemini/handover-summary', async (req, res) => {
   try {
-    const ai = getGeminiClient();
+    const ai = await getGeminiClient();
     if (!ai) {
       return res.status(503).json({
         error: 'Gemini API key is not configured. Please add GEMINI_API_KEY in Settings > Secrets.'
@@ -234,7 +235,7 @@ Tone: Professional, warm, resort-hospitality style.
 // Gemini Task Suggestion endpoint
 app.post('/api/gemini/task-suggestion', async (req, res) => {
   try {
-    const ai = getGeminiClient();
+    const ai = await getGeminiClient();
     if (!ai) {
       return res.status(503).json({
         error: 'Gemini API key is not configured. Please add GEMINI_API_KEY in Settings > Secrets.'
@@ -264,7 +265,7 @@ Keep it under 15 words.
 // General Streaming endpoint
 app.post('/api/gemini/stream', async (req, res) => {
   try {
-    const ai = getGeminiClient();
+    const ai = await getGeminiClient();
     if (!ai) {
       return res.status(503).json({
         error: 'Gemini API key is not configured. Please add GEMINI_API_KEY in Settings > Secrets.'
@@ -308,12 +309,26 @@ async function startServer() {
       res.sendFile(path.resolve(__dirname, 'dist', 'index.html'));
     });
   } else {
-    const { createServer } = await import('vite');
-    const vite = await createServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
+    const vitePromise = (async () => {
+      const { createServer } = await import('vite');
+      return createServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      });
+    })();
+
+    vitePromise.catch((err) => {
+      console.error('Failed to initialize Vite middleware:', err);
     });
-    app.use(vite.middlewares);
+
+    app.use(async (req, res, next) => {
+      try {
+        const vite = await vitePromise;
+        return vite.middlewares(req, res, next);
+      } catch (err) {
+        return next(err);
+      }
+    });
   }
 
   app.listen(PORT, '0.0.0.0', () => {

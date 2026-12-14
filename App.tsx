@@ -11,7 +11,8 @@ import { GuestRequests } from './components/GuestRequests';
 import { RepeaterGuests } from './components/RepeaterGuests';
 import { Reports } from './components/Reports';
 import { UserProfile } from './components/UserProfile';
-import { ShiftData, ShiftType, TaskCategory, Task, User, UserRole, ShiftAssignment, AppConfig, TaskTemplate, GuestRequest, RepeaterGuest, UserRightsConfig, UserRightKey } from './types';
+import { FollowUpTracker } from './components/FollowUpTracker';
+import { ShiftData, ShiftType, TaskCategory, Task, User, UserRole, ShiftAssignment, AppConfig, TaskTemplate, GuestRequest, RepeaterGuest, GuestFollowUp, UserRightsConfig, UserRightKey } from './types';
 import { Menu, LogOut, Bell, AlertCircle, X, RefreshCw } from 'lucide-react';
 import { supabase } from './services/supabaseClient';
 import { fetchUserRightsConfig, saveUserRightsConfig, hasUserRight, getInitialRightsConfig, getUserDisplayTitle } from './services/permissions';
@@ -67,6 +68,7 @@ export const App: React.FC = () => {
     const [templates, setTemplates] = useState<TaskTemplate[]>([]);
     const [guestRequests, setGuestRequests] = useState<GuestRequest[]>([]);
     const [repeaterGuests, setRepeaterGuests] = useState<RepeaterGuest[]>([]);
+    const [followUps, setFollowUps] = useState<GuestFollowUp[]>([]);
     const [submittedShiftsToday, setSubmittedShiftsToday] = useState<string[]>([]);
     const [categories, setCategories] = useState<TaskCategory[]>([]);
     const [overdueRequests, setOverdueRequests] = useState<GuestRequest[]>([]);
@@ -300,6 +302,54 @@ export const App: React.FC = () => {
               setRepeaterGuests(prev => {
                 if (JSON.stringify(prev) === JSON.stringify(mappedRg)) return prev;
                 return mappedRg;
+              });
+            }
+
+            const { data: fuData, error: fuError } = await supabase.from('guest_follow_ups').select('*').order('arrival_date', { ascending: false });
+            if (fuError) logFetchIssue("Error fetching guest_follow_ups", fuError, silent);
+            if (fuData) {
+              const mappedFu: GuestFollowUp[] = fuData.map((r: any) => ({
+                id: r.id,
+                roomNumber: r.room_number || '',
+                roomMove: r.room_move || '',
+                guestName: r.guest_name || '',
+                arrivalDate: r.arrival_date || '',
+                departureDate: r.departure_date || '',
+                contactsTaken: Boolean(r.contacts_taken),
+                remarks: r.remarks || '',
+                assignedGsaId: r.assigned_gsa_id || undefined,
+                assignedGsaName: r.assigned_gsa_name || 'Unassigned',
+                assignedBy: r.assigned_by || undefined,
+                followUp1: {
+                  date: r.follow_up_1_date || r.arrival_date || '',
+                  done: Boolean(r.follow_up_1_done),
+                  remarks: r.follow_up_1_remarks || '',
+                  updatedBy: r.follow_up_1_updated_by || undefined,
+                  updatedAt: r.follow_up_1_updated_at || undefined,
+                },
+                followUp2: {
+                  date: r.follow_up_2_date || r.departure_date || '',
+                  done: Boolean(r.follow_up_2_done),
+                  remarks: r.follow_up_2_remarks || '',
+                  updatedBy: r.follow_up_2_updated_by || undefined,
+                  updatedAt: r.follow_up_2_updated_at || undefined,
+                },
+                followUp3: r.follow_up_3_date
+                  ? {
+                      date: r.follow_up_3_date,
+                      done: Boolean(r.follow_up_3_done),
+                      remarks: r.follow_up_3_remarks || '',
+                      updatedBy: r.follow_up_3_updated_by || undefined,
+                      updatedAt: r.follow_up_3_updated_at || undefined,
+                    }
+                  : null,
+                createdBy: r.created_by || undefined,
+                createdAt: r.created_at || new Date().toISOString(),
+                updatedAt: r.updated_at || new Date().toISOString(),
+              }));
+              setFollowUps(prev => {
+                if (JSON.stringify(prev) === JSON.stringify(mappedFu)) return prev;
+                return mappedFu;
               });
             }
 
@@ -689,6 +739,127 @@ export const App: React.FC = () => {
         }
     };
 
+    const handleAddFollowUp = async (payload: Omit<GuestFollowUp, 'id' | 'createdAt' | 'updatedAt'>) => {
+        try {
+            const nowIso = new Date().toISOString();
+            const newId = typeof crypto !== 'undefined' && crypto.randomUUID
+                ? crypto.randomUUID()
+                : `fu-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+            const dbRow = {
+                id: newId,
+                room_number: payload.roomNumber,
+                room_move: payload.roomMove || '',
+                guest_name: payload.guestName,
+                arrival_date: payload.arrivalDate,
+                departure_date: payload.departureDate,
+                contacts_taken: Boolean(payload.contactsTaken),
+                remarks: payload.remarks || '',
+                assigned_gsa_id: payload.assignedGsaId || null,
+                assigned_gsa_name: payload.assignedGsaName || 'Unassigned',
+                assigned_by: payload.assignedBy || null,
+                follow_up_1_date: payload.followUp1.date,
+                follow_up_1_done: payload.followUp1.done,
+                follow_up_1_remarks: payload.followUp1.remarks || '',
+                follow_up_1_updated_by: payload.followUp1.updatedBy || null,
+                follow_up_1_updated_at: payload.followUp1.updatedAt || null,
+                follow_up_2_date: payload.followUp2.date,
+                follow_up_2_done: payload.followUp2.done,
+                follow_up_2_remarks: payload.followUp2.remarks || '',
+                follow_up_2_updated_by: payload.followUp2.updatedBy || null,
+                follow_up_2_updated_at: payload.followUp2.updatedAt || null,
+                follow_up_3_date: payload.followUp3 ? payload.followUp3.date : null,
+                follow_up_3_done: payload.followUp3 ? payload.followUp3.done : false,
+                follow_up_3_remarks: payload.followUp3 ? (payload.followUp3.remarks || '') : '',
+                follow_up_3_updated_by: payload.followUp3?.updatedBy || null,
+                follow_up_3_updated_at: payload.followUp3?.updatedAt || null,
+                created_by: payload.createdBy || null,
+                created_at: nowIso,
+                updated_at: nowIso,
+            };
+
+            const { error } = await supabase.from('guest_follow_ups').insert([dbRow]);
+            if (error) throw error;
+
+            setFollowUps(prev => [{
+                ...payload,
+                id: newId,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+            }, ...prev]);
+        } catch (err: any) {
+            console.error("Error adding follow-up guest:", err);
+            throw err;
+        }
+    };
+
+    const handleUpdateFollowUp = async (id: string, updates: Partial<GuestFollowUp>) => {
+        try {
+            const nowIso = new Date().toISOString();
+            const dbUpdates: Record<string, any> = { updated_at: nowIso };
+
+            if (updates.roomNumber !== undefined) dbUpdates.room_number = updates.roomNumber;
+            if (updates.roomMove !== undefined) dbUpdates.room_move = updates.roomMove || '';
+            if (updates.guestName !== undefined) dbUpdates.guest_name = updates.guestName;
+            if (updates.arrivalDate !== undefined) dbUpdates.arrival_date = updates.arrivalDate;
+            if (updates.departureDate !== undefined) dbUpdates.departure_date = updates.departureDate;
+            if (updates.contactsTaken !== undefined) dbUpdates.contacts_taken = Boolean(updates.contactsTaken);
+            if (updates.remarks !== undefined) dbUpdates.remarks = updates.remarks || '';
+            if (updates.assignedGsaId !== undefined) dbUpdates.assigned_gsa_id = updates.assignedGsaId || null;
+            if (updates.assignedGsaName !== undefined) dbUpdates.assigned_gsa_name = updates.assignedGsaName || 'Unassigned';
+            if (updates.assignedBy !== undefined) dbUpdates.assigned_by = updates.assignedBy || null;
+
+            if (updates.followUp1) {
+                dbUpdates.follow_up_1_date = updates.followUp1.date;
+                dbUpdates.follow_up_1_done = updates.followUp1.done;
+                dbUpdates.follow_up_1_remarks = updates.followUp1.remarks || '';
+                dbUpdates.follow_up_1_updated_by = updates.followUp1.updatedBy || null;
+                dbUpdates.follow_up_1_updated_at = updates.followUp1.updatedAt || null;
+            }
+            if (updates.followUp2) {
+                dbUpdates.follow_up_2_date = updates.followUp2.date;
+                dbUpdates.follow_up_2_done = updates.followUp2.done;
+                dbUpdates.follow_up_2_remarks = updates.followUp2.remarks || '';
+                dbUpdates.follow_up_2_updated_by = updates.followUp2.updatedBy || null;
+                dbUpdates.follow_up_2_updated_at = updates.followUp2.updatedAt || null;
+            }
+            if (updates.followUp3 !== undefined) {
+                if (updates.followUp3 === null) {
+                    dbUpdates.follow_up_3_date = null;
+                    dbUpdates.follow_up_3_done = false;
+                    dbUpdates.follow_up_3_remarks = '';
+                    dbUpdates.follow_up_3_updated_by = null;
+                    dbUpdates.follow_up_3_updated_at = null;
+                } else {
+                    dbUpdates.follow_up_3_date = updates.followUp3.date;
+                    dbUpdates.follow_up_3_done = updates.followUp3.done;
+                    dbUpdates.follow_up_3_remarks = updates.followUp3.remarks || '';
+                    dbUpdates.follow_up_3_updated_by = updates.followUp3.updatedBy || null;
+                    dbUpdates.follow_up_3_updated_at = updates.followUp3.updatedAt || null;
+                }
+            }
+
+            const { error } = await supabase.from('guest_follow_ups').update(dbUpdates).eq('id', id);
+            if (error) throw error;
+
+            setFollowUps(prev => prev.map(item => item.id === id ? { ...item, ...updates, updatedAt: nowIso } : item));
+        } catch (err: any) {
+            console.error("Error updating follow-up guest:", err);
+            throw err;
+        }
+    };
+
+    const handleDeleteFollowUp = async (id: string) => {
+        try {
+            const { error } = await supabase.from('guest_follow_ups').delete().eq('id', id);
+            if (error) throw error;
+            setFollowUps(prev => prev.filter(item => item.id !== id));
+        } catch (err: any) {
+            console.error("Error deleting follow-up guest:", err);
+            throw err;
+        }
+    };
+
     const handleAddCategory = async (name: string) => {
         try {
             const { error } = await supabase.from('task_categories').insert([{ name }]);
@@ -836,6 +1007,7 @@ export const App: React.FC = () => {
                             'dashboard': 'view_dashboard',
                             'guest-requests': 'view_guest_requests',
                             'repeater-guests': 'view_repeater_guests',
+                            'follow-up-tracker': 'view_follow_up_tracker',
                             'checklist': 'view_checklist',
                             'checklist-history': 'view_checklist_history',
                             'reports': 'view_reports',
@@ -877,6 +1049,26 @@ export const App: React.FC = () => {
                                     logoUrl={appConfig.logoUrl}
                                     canManageRepeaters={hasUserRight(currentUser, 'action_manage_repeater', rightsConfig)}
                                     canDeleteRepeaters={hasUserRight(currentUser, 'action_delete_repeater', rightsConfig)}
+                                />
+                            );
+                            case 'follow-up-tracker': return (
+                                <FollowUpTracker
+                                    followUps={followUps}
+                                    users={users}
+                                    currentUser={currentUser}
+                                    logoUrl={appConfig.logoUrl}
+                                    canManageFollowUps={hasUserRight(currentUser, 'action_manage_follow_ups', rightsConfig)}
+                                    canViewAllFollowUps={
+                                        currentUser.role === 'Admin' ||
+                                        currentUser.role === 'Front Office Manager' ||
+                                        hasUserRight(currentUser, 'view_all_follow_ups', rightsConfig) ||
+                                        hasUserRight(currentUser, 'action_manage_follow_ups', rightsConfig)
+                                    }
+                                    canUpdateRemarks={hasUserRight(currentUser, 'action_update_follow_up_remarks', rightsConfig)}
+                                    canExportData={hasUserRight(currentUser, 'action_export_data', rightsConfig)}
+                                    onAddFollowUp={handleAddFollowUp}
+                                    onUpdateFollowUp={handleUpdateFollowUp}
+                                    onDeleteFollowUp={handleDeleteFollowUp}
                                 />
                             );
                             case 'checklist': return (

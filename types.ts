@@ -44,6 +44,8 @@ export type UserRightKey =
   | 'view_dashboard'
   | 'view_guest_requests'
   | 'view_repeater_guests'
+  | 'view_follow_up_tracker'
+  | 'view_all_follow_ups'
   | 'view_checklist'
   | 'view_checklist_history'
   | 'view_reports'
@@ -58,6 +60,8 @@ export type UserRightKey =
   | 'action_delete_requests'
   | 'action_manage_repeater'
   | 'action_delete_repeater'
+  | 'action_manage_follow_ups'
+  | 'action_update_follow_up_remarks'
   | 'action_manage_rights'
   | 'action_manage_settings'
   | 'action_export_data';
@@ -143,3 +147,32 @@ export interface RepeaterGuest {
   createdAt: string;
   updatedAt: string;
 }
+
+export interface FollowUpEntry {
+  date: string;
+  done: boolean;
+  remarks: string;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+export interface GuestFollowUp {
+  id: string;
+  roomNumber: string;
+  roomMove?: string;
+  guestName: string;
+  arrivalDate: string;
+  departureDate: string;
+  contactsTaken?: boolean;
+  remarks?: string;
+  assignedGsaId?: string;
+  assignedGsaName: string;
+  assignedBy?: string;
+  followUp1: FollowUpEntry;
+  followUp2: FollowUpEntry;
+  followUp3?: FollowUpEntry | null;
+  createdBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+

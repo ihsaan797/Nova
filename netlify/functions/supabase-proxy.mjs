@@ -5,6 +5,7 @@ const ALLOWED_TABLES = new Set([
   'completed_shifts',
   'guest_requests',
   'repeater_guests',
+  'guest_follow_ups',
   'settings',
 ]);
 

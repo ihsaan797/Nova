@@ -22,6 +22,18 @@ export const USER_RIGHTS_DEFINITIONS: UserRightDefinition[] = [
     category: 'Module Access'
   },
   {
+    key: 'view_follow_up_tracker',
+    label: 'Follow Up Tracker Module',
+    description: 'View scheduled guest stay follow-ups and track completion.',
+    category: 'Module Access'
+  },
+  {
+    key: 'view_all_follow_ups',
+    label: 'View All Follow Up Guests',
+    description: 'View guests assigned to all GSAs in Follow Up Tracker. Without this right, users only see guests assigned to themselves.',
+    category: 'Module Access'
+  },
+  {
     key: 'view_checklist',
     label: 'Shift Checklist Module',
     description: 'Access active shift checklists and checklist tasks during duty.',
@@ -103,6 +115,18 @@ export const USER_RIGHTS_DEFINITIONS: UserRightDefinition[] = [
     description: 'Permanently delete repeater guest profiles from the property database.',
     category: 'Guest Services'
   },
+  {
+    key: 'action_manage_follow_ups',
+    label: 'Assign & Manage Follow Up Guests',
+    description: 'Add guest follow-up stays, edit stay dates, delete records, and assign guests to a GSA.',
+    category: 'Guest Services'
+  },
+  {
+    key: 'action_update_follow_up_remarks',
+    label: 'Update Follow Up Remarks',
+    description: 'Update follow-up remarks and completion status for assigned guests.',
+    category: 'Guest Services'
+  },
 
   // Administration & Security
   {
@@ -135,6 +159,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, UserRightKey[]> = {
     'view_dashboard',
     'view_guest_requests',
     'view_repeater_guests',
+    'view_follow_up_tracker',
+    'view_all_follow_ups',
     'view_checklist',
     'view_checklist_history',
     'view_reports',
@@ -144,59 +170,70 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, UserRightKey[]> = {
     'action_manage_tasks',
     'action_manage_requests',
     'action_manage_repeater',
+    'action_manage_follow_ups',
+    'action_update_follow_up_remarks',
     'action_export_data'
   ],
   'FO Executive': [
     'view_dashboard',
     'view_guest_requests',
     'view_repeater_guests',
+    'view_follow_up_tracker',
     'view_checklist',
     'view_checklist_history',
     'view_reports',
     'action_submit_shift',
     'action_manage_requests',
     'action_manage_repeater',
+    'action_update_follow_up_remarks',
     'action_export_data'
   ],
   'Executive': [
     'view_dashboard',
     'view_guest_requests',
     'view_repeater_guests',
+    'view_follow_up_tracker',
     'view_checklist',
     'view_checklist_history',
     'view_reports',
     'action_submit_shift',
     'action_manage_requests',
     'action_manage_repeater',
+    'action_update_follow_up_remarks',
     'action_export_data'
   ],
   'Senior GSA': [
     'view_dashboard',
     'view_guest_requests',
     'view_repeater_guests',
+    'view_follow_up_tracker',
     'view_checklist',
     'view_checklist_history',
     'view_reports',
     'action_submit_shift',
     'action_manage_requests',
     'action_manage_repeater',
+    'action_update_follow_up_remarks',
     'action_export_data'
   ],
   'GSA': [
     'view_dashboard',
     'view_guest_requests',
     'view_repeater_guests',
+    'view_follow_up_tracker',
     'view_checklist',
     'view_checklist_history',
     'view_reports',
     'action_submit_shift',
     'action_manage_requests',
+    'action_update_follow_up_remarks',
     'action_export_data'
   ],
   'Management': [
     'view_dashboard',
     'view_guest_requests',
     'view_repeater_guests',
+    'view_follow_up_tracker',
     'view_checklist_history',
     'view_reports',
     'action_export_data'
