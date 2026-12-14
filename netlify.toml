@@ -1,0 +1,30 @@
+[build]
+  command = "npm run build"
+  publish = "dist"
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
+
+[[redirects]]
+  from = "/api/health/db"
+  to = "/.netlify/functions/health-db"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/supabase/rest/v1/*"
+  to = "/.netlify/functions/supabase-proxy/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/gemini/*"
+  to = "/.netlify/functions/gemini-proxy/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
