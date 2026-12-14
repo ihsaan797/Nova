@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { TaskTemplate, ShiftType, TaskCategory } from '../types';
 import { Plus, Trash2, ListChecks, Filter, CheckSquare, Save, X, Settings, Layers, Clock } from 'lucide-react';
 
@@ -33,6 +33,12 @@ export const ChecklistManagement: React.FC<ChecklistManagementProps> = ({
   const [newLabel, setNewLabel] = useState('');
   const [newCategory, setNewCategory] = useState<TaskCategory>(availableCategories[0] || '');
   const [newShiftType, setNewShiftType] = useState<ShiftType | 'ALL'>('ALL');
+
+  useEffect(() => {
+    if (availableCategories.length > 0 && (!newCategory || !availableCategories.includes(newCategory))) {
+      setNewCategory(availableCategories[0]);
+    }
+  }, [availableCategories, newCategory]);
 
   // Config Form State
   const [newItemName, setNewItemName] = useState('');

@@ -168,9 +168,23 @@ export const App: React.FC = () => {
                 if (JSON.stringify(prev) === JSON.stringify(merged)) return prev;
                 return merged;
               });
+
+              setCurrentUser(prevUser => {
+                if (!prevUser) return prevUser;
+                const fresh = dbUsers.find(u => u.id === prevUser.id || u.username.toLowerCase() === prevUser.username.toLowerCase());
+                if (!fresh) return prevUser;
+                if (JSON.stringify(prevUser) === JSON.stringify(fresh)) return prevUser;
+                try {
+                  localStorage.setItem('hub_current_user', JSON.stringify(fresh));
+                } catch (e) {
+                  console.error("Failed to sync currentUser to localStorage:", e);
+                }
+                return fresh;
+              });
             }
 
-            const { data: tmplData } = await supabase.from('task_templates').select('*');
+            const { data: tmplData, error: tmplError } = await supabase.from('task_templates').select('*');
+            if (tmplError) console.error("Error fetching task_templates:", tmplError);
             if (tmplData) {
               const mappedTemplates = tmplData.map((t: any) => ({
                   id: t.id, label: t.label, category: t.category, shiftType: t.shift_type
@@ -181,24 +195,65 @@ export const App: React.FC = () => {
               });
             }
 
-            const { data: occData } = await supabase.from('occupancy').select('*');
+            const { data: occData, error: occError } = await supabase.from('occupancy').select('*');
+            if (occError) console.error("Error fetching occupancy:", occError);
             if (occData) {
+              const mappedOcc: DailyOccupancy[] = occData.map((o: any) => ({
+                date: o.date,
+                percentage: Number(o.percentage ?? 65),
+                notes: o.notes || '',
+                isHighSeason: Boolean(o.is_high_season ?? o.isHighSeason ?? false)
+              }));
               setOccupancyData(prev => {
-                if (JSON.stringify(prev) === JSON.stringify(occData)) return prev;
-                return occData;
+                if (JSON.stringify(prev) === JSON.stringify(mappedOcc)) return prev;
+                return mappedOcc;
               });
             }
 
-            const { data: subData } = await supabase.from('completed_shifts').select('shift_type').eq('date', opDate).eq('status', 'submitted');
+            const { data: subData, error: subError } = await supabase
+              .from('completed_shifts')
+              .select('*')
+              .eq('date', opDate);
+            if (subError) console.error("Error fetching completed_shifts:", subError);
             if (subData) {
-              const mappedSub = subData.map((s: any) => s.shift_type);
+              const mappedSub = subData
+                .filter((s: any) => s.status === 'submitted')
+                .map((s: any) => s.shift_type);
               setSubmittedShiftsToday(prev => {
                 if (JSON.stringify(prev) === JSON.stringify(mappedSub)) return prev;
                 return mappedSub;
               });
+
+              setCurrentShift(prev => {
+                const matchingRecord = subData.find((s: any) => s.shift_type === prev.type);
+                if (!matchingRecord) return prev;
+                const nextStatus = matchingRecord.status === 'submitted' ? 'submitted' : 'draft';
+                // Sync when shift was submitted/reopened remotely or operational date changed
+                if (prev.status !== nextStatus || prev.date !== matchingRecord.date) {
+                  let parsedTasks = prev.tasks;
+                  try {
+                    const dbTasks = JSON.parse(matchingRecord.tasks_json || '[]');
+                    if (Array.isArray(dbTasks) && dbTasks.length > 0) {
+                      parsedTasks = dbTasks;
+                    }
+                  } catch {
+                    // keep existing tasks if JSON parse fails
+                  }
+                  return {
+                    ...prev,
+                    date: matchingRecord.date,
+                    tasks: parsedTasks,
+                    notes: matchingRecord.notes ?? prev.notes,
+                    agentName: matchingRecord.agent_name || prev.agentName,
+                    status: nextStatus
+                  };
+                }
+                return prev;
+              });
             }
 
-            const { data: grData } = await supabase.from('guest_requests').select('*').order('created_at', { ascending: false });
+            const { data: grData, error: grError } = await supabase.from('guest_requests').select('*').order('created_at', { ascending: false });
+            if (grError) console.error("Error fetching guest_requests:", grError);
             if (grData) {
               const mappedGr = grData.map(r => ({
                 id: r.id,
@@ -221,7 +276,8 @@ export const App: React.FC = () => {
               });
             }
 
-            const { data: rgData } = await supabase.from('repeater_guests').select('*').order('created_at', { ascending: false });
+            const { data: rgData, error: rgError } = await supabase.from('repeater_guests').select('*').order('created_at', { ascending: false });
+            if (rgError) console.error("Error fetching repeater_guests:", rgError);
             if (rgData) {
               const mappedRg = rgData.map(r => ({
                 id: r.id,
@@ -244,7 +300,8 @@ export const App: React.FC = () => {
               });
             }
 
-            const { data: catData } = await supabase.from('task_categories').select('name').order('name');
+            const { data: catData, error: catError } = await supabase.from('task_categories').select('name').order('name');
+            if (catError) console.error("Error fetching task_categories:", catError);
             if (catData?.length) {
                 const mappedCats = catData.map(c => c.name);
                 setCategories(prev => {
@@ -259,7 +316,8 @@ export const App: React.FC = () => {
                 });
             }
 
-            const { data: settingsData } = await supabase.from('settings').select('*').eq('id', 'global').maybeSingle();
+            const { data: settingsData, error: settingsError } = await supabase.from('settings').select('*').eq('id', 'global').maybeSingle();
+            if (settingsError) console.error("Error fetching settings:", settingsError);
             if (settingsData) {
               const newConfig = {
                 appName: settingsData.app_name || 'The HUB | Nova Maldives',
@@ -522,16 +580,18 @@ export const App: React.FC = () => {
 
     const handleUpdateGuestRequest = async (id: string, updates: Partial<GuestRequest>) => {
         try {
-            const dbUpdates: any = {};
-            if (updates.status) dbUpdates.status = updates.status;
-            if (updates.remarks) dbUpdates.remarks = updates.remarks;
-            if (updates.updatedBy) dbUpdates.updated_by = updates.updatedBy;
-            if (updates.assignedTo) dbUpdates.assigned_to = updates.assignedTo;
+            const dbUpdates: any = {
+                updated_at: new Date().toISOString()
+            };
+            if (updates.status !== undefined) dbUpdates.status = updates.status;
+            if (updates.remarks !== undefined) dbUpdates.remarks = updates.remarks;
+            if (updates.updatedBy !== undefined) dbUpdates.updated_by = updates.updatedBy;
+            if (updates.assignedTo !== undefined) dbUpdates.assigned_to = updates.assignedTo;
 
             const { error } = await supabase.from('guest_requests').update(dbUpdates).eq('id', id);
             
             if (error) throw error;
-            fetchAllData();
+            fetchAllData(true);
         } catch (err: any) {
             alert("Error updating request: " + err.message);
         }
@@ -853,7 +913,8 @@ export const App: React.FC = () => {
                                             const dbUser = { 
                                                 username: u.username, 
                                                 name: u.name, 
-                                                role: u.role, 
+                                                role: u.role,
+                                                title: u.title || null,
                                                 initials: u.initials, 
                                                 color: u.color, 
                                                 password: u.password, 
@@ -867,7 +928,7 @@ export const App: React.FC = () => {
                                                     username: data[0].username,
                                                     name: data[0].name,
                                                     role: data[0].role,
-                                                    title: u.title,
+                                                    title: data[0].title || u.title,
                                                     initials: data[0].initials,
                                                     color: data[0].color,
                                                     password: data[0].password,
@@ -895,7 +956,8 @@ export const App: React.FC = () => {
                                             const dbUser = { 
                                               username: u.username, 
                                               name: u.name, 
-                                              role: u.role, 
+                                              role: u.role,
+                                              title: u.title || null,
                                               initials: u.initials, 
                                               color: u.color, 
                                               password: u.password, 
@@ -934,9 +996,87 @@ export const App: React.FC = () => {
                                     }} 
                                 />
                             );
-                            case 'occupancy': return <OccupancyManagement occupancyData={occupancyData} onUpdateOccupancy={async (d) => { await supabase.from('occupancy').upsert(d); setOccupancyData(d); }} />;
-                            case 'checklist-management': return <ChecklistManagement templates={templates} availableShifts={shiftTypes} availableCategories={categories} onAddTemplate={async (t) => { const {data} = await supabase.from('task_templates').insert([{label: t.label, category: t.category, shift_type: t.shiftType}]).select(); if(data) setTemplates(prev => [...prev, {id: data[0].id, label: data[0].label, category: data[0].category, shiftType: data[0].shift_type}]); }} onDeleteTemplate={async (id) => { await supabase.from('task_templates').delete().eq('id', id); setTemplates(prev => prev.filter(t => t.id !== id)); }} onAddShift={()=>{}} onDeleteShift={()=>{}} onAddCategory={handleAddCategory} onDeleteCategory={handleDeleteCategory} />;
-                            case 'settings': return <Settings userRole={currentUser.role} canEditSettings={hasUserRight(currentUser, 'action_manage_settings', rightsConfig)} config={appConfig} onSave={async (c) => { await supabase.from('settings').upsert({id: 'global', app_name: c.appName, logo_url: c.logoUrl, login_bg_url: c.loginBgUrl, login_font: c.loginFont, support_message: c.supportMessage}); setAppConfig(c); }} />;
+                            case 'occupancy': return (
+                              <OccupancyManagement
+                                occupancyData={occupancyData}
+                                onUpdateOccupancy={async (d) => {
+                                  try {
+                                    const rows = d.map(item => ({
+                                      date: item.date,
+                                      percentage: Number(item.percentage ?? 65),
+                                      notes: item.notes || '',
+                                      is_high_season: Boolean(item.isHighSeason ?? false),
+                                      updated_at: new Date().toISOString()
+                                    }));
+                                    if (rows.length > 0) {
+                                      const { error } = await supabase.from('occupancy').upsert(rows, { onConflict: 'date' });
+                                      if (error) throw error;
+                                    }
+                                    setOccupancyData(d);
+                                  } catch (err: any) {
+                                    alert("Error saving occupancy: " + err.message);
+                                  }
+                                }}
+                              />
+                            );
+                            case 'checklist-management': return (
+                              <ChecklistManagement
+                                templates={templates}
+                                availableShifts={shiftTypes}
+                                availableCategories={categories}
+                                onAddTemplate={async (t) => {
+                                  try {
+                                    const { data, error } = await supabase
+                                      .from('task_templates')
+                                      .insert([{ label: t.label, category: t.category, shift_type: t.shiftType }])
+                                      .select();
+                                    if (error) throw error;
+                                    if (data && data[0]) {
+                                      setTemplates(prev => [...prev, { id: data[0].id, label: data[0].label, category: data[0].category, shiftType: data[0].shift_type }]);
+                                    }
+                                  } catch (err: any) {
+                                    alert("Error adding template: " + err.message);
+                                  }
+                                }}
+                                onDeleteTemplate={async (id) => {
+                                  try {
+                                    const { error } = await supabase.from('task_templates').delete().eq('id', id);
+                                    if (error) throw error;
+                                    setTemplates(prev => prev.filter(t => t.id !== id));
+                                  } catch (err: any) {
+                                    alert("Error deleting template: " + err.message);
+                                  }
+                                }}
+                                onAddShift={() => {}}
+                                onDeleteShift={() => {}}
+                                onAddCategory={handleAddCategory}
+                                onDeleteCategory={handleDeleteCategory}
+                              />
+                            );
+                            case 'settings': return (
+                              <Settings
+                                userRole={currentUser.role}
+                                canEditSettings={hasUserRight(currentUser, 'action_manage_settings', rightsConfig)}
+                                config={appConfig}
+                                onSave={async (c) => {
+                                  try {
+                                    const { error } = await supabase.from('settings').upsert({
+                                      id: 'global',
+                                      app_name: c.appName,
+                                      logo_url: c.logoUrl,
+                                      login_bg_url: c.loginBgUrl,
+                                      login_font: c.loginFont,
+                                      support_message: c.supportMessage,
+                                      updated_at: new Date().toISOString()
+                                    }, { onConflict: 'id' });
+                                    if (error) throw error;
+                                    setAppConfig(c);
+                                  } catch (err: any) {
+                                    alert("Error saving settings: " + err.message);
+                                  }
+                                }}
+                              />
+                            );
                             case 'profile': return <UserProfile user={currentUser} rightsConfig={rightsConfig} onUpdateUser={(u) => { 
                                 setCurrentUser(u); 
                                 try {

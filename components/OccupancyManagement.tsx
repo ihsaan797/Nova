@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { DailyOccupancy } from '../types';
 import { Calendar, Save, TrendingUp, ChevronLeft, ChevronRight, Info, FileUp, Download } from 'lucide-react';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
@@ -15,6 +15,12 @@ export const OccupancyManagement: React.FC<OccupancyManagementProps> = ({ occupa
   
   // Create a local editable copy of the data for the current view to handle inputs before saving
   const [localData, setLocalData] = useState<DailyOccupancy[]>(occupancyData);
+
+  useEffect(() => {
+    if (!hasUnsavedChanges) {
+      setLocalData(occupancyData);
+    }
+  }, [occupancyData, hasUnsavedChanges]);
 
   const getWeekDays = (date: Date) => {
     const start = new Date(date);

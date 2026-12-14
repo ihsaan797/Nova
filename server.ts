@@ -88,8 +88,17 @@ app.all('/api/supabase/rest/v1/{*splat}', async (req, res) => {
       const val = upstreamResponse.headers.get(h);
       if (val) res.setHeader(h, val);
     }
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+
+    if (upstreamResponse.status === 204 || upstreamResponse.status === 304) {
+      return res.status(upstreamResponse.status).end();
+    }
 
     const responseBuffer = Buffer.from(await upstreamResponse.arrayBuffer());
+    if (!upstreamResponse.ok) {
+      console.warn(`PostgREST ${req.method} /${tablePath} -> ${upstreamResponse.status}:`, responseBuffer.toString('utf8'));
+    }
     return res.status(upstreamResponse.status).send(responseBuffer);
   } catch (error: any) {
     console.error('PostgREST proxy error:', error);
