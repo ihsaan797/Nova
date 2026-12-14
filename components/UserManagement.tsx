@@ -287,12 +287,10 @@ export const UserManagement: React.FC<UserManagementProps> = ({
           'view_checklist',
           'view_checklist_history',
           'view_reports',
-          'view_occupancy',
           'view_checklist_management',
           'action_submit_shift',
           'action_reopen_shift',
           'action_manage_tasks',
-          'action_edit_occupancy',
           'action_manage_requests',
           'action_manage_repeater',
           'action_export_data'

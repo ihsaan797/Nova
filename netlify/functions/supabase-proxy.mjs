@@ -2,7 +2,6 @@ const ALLOWED_TABLES = new Set([
   'users',
   'task_templates',
   'task_categories',
-  'occupancy',
   'completed_shifts',
   'guest_requests',
   'repeater_guests',

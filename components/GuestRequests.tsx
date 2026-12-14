@@ -1,8 +1,9 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { GuestRequest, RequestStatus, RequestPriority, User as AppUser } from '../types';
 import { Search, Plus, Clock, CheckCircle2, AlertTriangle, User, BedDouble, Wrench, Utensils, Car, Sparkles, X, Calendar, FileDown, MessageSquare, RotateCcw, Droplets, Coffee, Scissors, Info, Shield } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { drawPdfHeader, getCachedPdfLogo, preparePdfLogo } from '../services/pdfLogo';
 
 interface GuestRequestsProps {
   requests: GuestRequest[];
@@ -74,6 +75,12 @@ export const GuestRequests: React.FC<GuestRequestsProps> = ({
   const [newCategory, setNewCategory] = useState(CATEGORIES[0]);
   const [newPriority, setNewPriority] = useState<RequestPriority>('Medium');
   const [newDesc, setNewDesc] = useState('');
+
+  useEffect(() => {
+    if (logoUrl) {
+      preparePdfLogo(logoUrl);
+    }
+  }, [logoUrl]);
 
   // Filtering
   const filteredRequests = requests.filter(req => {
@@ -161,35 +168,15 @@ export const GuestRequests: React.FC<GuestRequestsProps> = ({
     setStatusRemarks('');
   };
 
-  const handleExportPDF = () => {
+  const handleExportPDF = async () => {
     const doc = new jsPDF('l', 'mm', 'a4');
-    
-    // Header
-    doc.setFillColor(0, 139, 139); // Nova Teal
-    doc.rect(0, 0, 297, 24, 'F');
-    
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(18);
-    doc.setFont('helvetica', 'bold');
+    const logo = getCachedPdfLogo(logoUrl) ?? (await preparePdfLogo(logoUrl));
 
-    let titleX = 14;
-    
-    if (logoUrl) {
-        try {
-            const isDataUri = logoUrl.startsWith('data:image/');
-            const format = isDataUri ? logoUrl.split(';')[0].split('/')[1].toUpperCase() : 'PNG';
-            doc.addImage(logoUrl, format, 10, 2, 20, 20);
-            titleX = 35;
-        } catch (e) {
-            console.warn("Could not add logo to PDF:", e);
-        }
-    }
-
-    doc.text("NOVA MALDIVES", titleX, 16);
-    
-    doc.setTextColor(60, 60, 60);
-    doc.setFontSize(14);
-    doc.text("HUB TRAFFIC SHEET", 14, 35);
+    drawPdfHeader(doc, {
+      brandTitle: 'NOVA MALDIVES',
+      reportTitle: 'HUB TRAFFIC SHEET',
+      logo: logo ?? null,
+    });
     
     doc.setFontSize(10);
     doc.setTextColor(100);
@@ -201,16 +188,16 @@ export const GuestRequests: React.FC<GuestRequestsProps> = ({
     const formattedTime = currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
     const formattedGenDate = `${formatToResortDate(currentTime)}, ${formattedTime}`;
 
-    doc.text(`Date: ${formattedReportDate}`, 14, 42);
-    doc.text(`Generated: ${formattedGenDate}`, 14, 47);
+    doc.text(`Date: ${formattedReportDate}`, 14, 33);
+    doc.text(`Generated: ${formattedGenDate}`, 14, 38);
 
     // Summary Box
     doc.setDrawColor(200);
     doc.setFillColor(248, 250, 252);
-    doc.roundedRect(14, 52, 269, 14, 2, 2, 'FD');
+    doc.roundedRect(14, 43, 269, 14, 2, 2, 'FD');
     doc.setFontSize(10);
     doc.setTextColor(50);
-    doc.text(`Total: ${filteredRequests.length} | Pending: ${pendingCount} | In Progress: ${inProgressCount} | Completed: ${filteredRequests.filter(r => r.status === 'Completed').length}`, 18, 61);
+    doc.text(`Total: ${filteredRequests.length} | Pending: ${pendingCount} | In Progress: ${inProgressCount} | Completed: ${filteredRequests.filter(r => r.status === 'Completed').length}`, 18, 52);
 
     // Table
     const tableBody = filteredRequests.map(req => [
@@ -227,7 +214,7 @@ export const GuestRequests: React.FC<GuestRequestsProps> = ({
     ]);
 
     autoTable(doc, {
-      startY: 75,
+      startY: 64,
       head: [['Room', 'Guest', 'Category', 'Status', 'Description', 'Logged By', 'Log Time', 'Remarks', 'Updated By', 'Update Time']],
       body: tableBody,
       headStyles: { 

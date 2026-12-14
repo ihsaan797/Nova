@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
 import { Task, UserRole, AppConfig } from '../types';
-import { Clock, CheckCircle2, Eye, X, Search, FileText, ClipboardList, Loader2, Unlock, FileDown, Download, RotateCcw } from 'lucide-react';
+import { Clock, CheckCircle2, Eye, X, Search, FileText, ClipboardList, Loader2, Unlock, FileDown, Download, RotateCcw, AlertCircle, RefreshCw } from 'lucide-react';
 import { getOperationalDate } from '../App';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { drawPdfHeader, getCachedPdfLogo, preparePdfLogo } from '../services/pdfLogo';
 
 interface CompletedShiftRecord {
   id: string;
@@ -45,6 +46,8 @@ export const ChecklistHistory: React.FC<ChecklistHistoryProps> = ({ userRole, ca
   const [selectedRecord, setSelectedRecord] = useState<CompletedShiftRecord | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterShift, setFilterShift] = useState('All');
+  const [filterStatus, setFilterStatus] = useState<'All' | 'submitted' | 'draft'>('All');
+  const [fetchError, setFetchError] = useState<string | null>(null);
 
   const isManager = canReopenShift !== undefined 
     ? canReopenShift 
@@ -55,20 +58,44 @@ export const ChecklistHistory: React.FC<ChecklistHistoryProps> = ({ userRole, ca
     fetchHistory();
   }, []);
 
+  useEffect(() => {
+    if (appConfig.logoUrl) {
+      preparePdfLogo(appConfig.logoUrl);
+    }
+  }, [appConfig.logoUrl]);
+
   const fetchHistory = async () => {
     setLoading(true);
+    setFetchError(null);
     try {
-      const { data, error } = await supabase
-        .from('completed_shifts')
-        .select('*')
-        .order('date', { ascending: false })
-        .order('submitted_at', { ascending: false });
+      const PAGE_SIZE = 150;
+      const allRecords: CompletedShiftRecord[] = [];
+      let from = 0;
 
-      if (!error && data) setHistory(data);
-    } catch (err) {
+      while (true) {
+        const { data, error } = await supabase
+          .from('completed_shifts')
+          .select('*')
+          .order('date', { ascending: false })
+          .order('submitted_at', { ascending: false })
+          .order('id', { ascending: true })
+          .range(from, from + PAGE_SIZE - 1);
+
+        if (error) throw error;
+        if (!data || data.length === 0) break;
+
+        allRecords.push(...data);
+        if (data.length < PAGE_SIZE) break;
+        from += PAGE_SIZE;
+      }
+
+      setHistory(allRecords);
+    } catch (err: any) {
       console.error("Failed to fetch history:", err);
+      setFetchError(err?.message || 'Failed to load checklist history.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   const handleReopen = async (record: CompletedShiftRecord) => {
@@ -88,9 +115,12 @@ export const ChecklistHistory: React.FC<ChecklistHistoryProps> = ({ userRole, ca
 
   const filteredHistory = history.filter(h => {
     const matchesSearch = (h.agent_name || '').toLowerCase().includes(searchTerm.toLowerCase()) || 
-                          (h.date || '').includes(searchTerm);
-    const matchesShift = filterShift === 'All' || (h.shift_type || '').includes(filterShift);
-    return matchesSearch && matchesShift;
+                          (h.date || '').includes(searchTerm) ||
+                          (h.shift_type || '').toLowerCase().includes(searchTerm.toLowerCase());
+    const matchesShift = filterShift === 'All' || (h.shift_type || '').toLowerCase().includes(filterShift.toLowerCase());
+    const normalizedStatus = h.status === 'draft' ? 'draft' : 'submitted';
+    const matchesStatus = filterStatus === 'All' || normalizedStatus === filterStatus;
+    return matchesSearch && matchesShift && matchesStatus;
   });
 
   const getParsedTasks = (json: string): Task[] => {
@@ -101,38 +131,16 @@ export const ChecklistHistory: React.FC<ChecklistHistoryProps> = ({ userRole, ca
     }
   };
 
-  const handleExportAllPDF = () => {
+  const handleExportAllPDF = async () => {
     const doc = new jsPDF('l', 'mm', 'a4');
-    
-    // Header Styling
-    doc.setFillColor(0, 139, 139); // Nova Teal
-    doc.rect(0, 0, 297, 24, 'F');
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(18);
-    doc.setFont('helvetica', 'bold');
+    const logo = getCachedPdfLogo(appConfig.logoUrl) ?? (await preparePdfLogo(appConfig.logoUrl));
 
-    let titleX = 14;
-    if (appConfig.logoUrl) {
-        try {
-            const isDataUri = appConfig.logoUrl.startsWith('data:image/');
-            let format = 'PNG';
-            if (isDataUri) {
-                const mimeType = appConfig.logoUrl.split(';')[0];
-                if (mimeType) {
-                    const extracted = mimeType.split('/')[1];
-                    if (extracted) format = extracted.toUpperCase();
-                }
-            }
-            doc.addImage(appConfig.logoUrl, format, 10, 2, 20, 20);
-            titleX = 35;
-        } catch (e) { console.warn("Logo export error:", e); }
-    }
-    doc.text((appConfig.appName || 'NOVA MALDIVES').toUpperCase(), titleX, 16);
+    drawPdfHeader(doc, {
+      brandTitle: appConfig.appName || 'NOVA MALDIVES',
+      reportTitle: 'CHECKLIST AUDIT LOG',
+      logo: logo ?? null,
+    });
 
-    doc.setTextColor(60, 60, 60);
-    doc.setFontSize(14);
-    doc.text("CHECKLIST AUDIT LOG", 14, 35);
-    
     doc.setFontSize(9);
     doc.setTextColor(100);
     doc.setFont('helvetica', 'normal');
@@ -140,8 +148,8 @@ export const ChecklistHistory: React.FC<ChecklistHistoryProps> = ({ userRole, ca
     const currentTime = new Date();
     const formattedGenDate = `${formatToResortDate(currentTime)}, ${currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true })}`;
     
-    doc.text(`Generated: ${formattedGenDate}`, 14, 40);
-    doc.text(`Records: ${filteredHistory.length}`, 14, 45);
+    doc.text(`Generated: ${formattedGenDate}`, 14, 33);
+    doc.text(`Records: ${filteredHistory.length}`, 14, 38);
 
     const tableBody = filteredHistory.map(h => [
         formatToResortDate(h.date) || '',
@@ -153,7 +161,7 @@ export const ChecklistHistory: React.FC<ChecklistHistoryProps> = ({ userRole, ca
     ]);
 
     autoTable(doc, {
-        startY: 55,
+        startY: 44,
         head: [['Date', 'Shift', 'Agent', 'Status', 'Completion', 'Handover Notes']],
         body: tableBody,
         headStyles: { fillColor: [0, 139, 139] },
@@ -161,46 +169,24 @@ export const ChecklistHistory: React.FC<ChecklistHistoryProps> = ({ userRole, ca
         columnStyles: { 5: { cellWidth: 80 } }
     });
 
-    window.open(doc.output('bloburl'), '_blank');
+    doc.save(`Checklist_Audit_Log_${formatToResortDate(currentTime)}.pdf`);
   };
 
-  const handleExportShiftPDF = (record: CompletedShiftRecord) => {
+  const handleExportShiftPDF = async (record: CompletedShiftRecord) => {
     const doc = new jsPDF('p', 'mm', 'a4');
     const tasks = getParsedTasks(record.tasks_json);
-    
-    // Header
-    doc.setFillColor(0, 139, 139);
-    doc.rect(0, 0, 210, 24, 'F');
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(18);
-    doc.setFont('helvetica', 'bold');
-    
-    let titleX = 14;
-    if (appConfig.logoUrl) {
-        try {
-            const isDataUri = appConfig.logoUrl.startsWith('data:image/');
-            let format = 'PNG';
-            if (isDataUri) {
-                const mimeType = appConfig.logoUrl.split(';')[0];
-                if (mimeType) {
-                    const extracted = mimeType.split('/')[1];
-                    if (extracted) format = extracted.toUpperCase();
-                }
-            }
-            doc.addImage(appConfig.logoUrl, format, 10, 2, 20, 20);
-            titleX = 35;
-        } catch (e) { console.warn("Logo export error:", e); }
-    }
-    doc.text((appConfig.appName || 'NOVA MALDIVES').toUpperCase(), titleX, 16);
+    const logo = getCachedPdfLogo(appConfig.logoUrl) ?? (await preparePdfLogo(appConfig.logoUrl));
 
-    doc.setTextColor(60, 60, 60);
-    doc.setFontSize(14);
-    doc.text("SHIFT HANDOVER REPORT", 14, 35);
+    drawPdfHeader(doc, {
+      brandTitle: appConfig.appName || 'NOVA MALDIVES',
+      reportTitle: 'SHIFT HANDOVER REPORT',
+      logo: logo ?? null,
+    });
 
     doc.setTextColor(60, 60, 60);
     doc.setFontSize(11);
     doc.setFont('helvetica', 'bold');
-    doc.text(`Shift Details: ${record.shift_type || ''}`, 14, 45);
+    doc.text(`Shift Details: ${record.shift_type || ''}`, 14, 35);
     
     doc.setFontSize(9);
     doc.setFont('helvetica', 'normal');
@@ -211,34 +197,34 @@ export const ChecklistHistory: React.FC<ChecklistHistoryProps> = ({ userRole, ca
         ? `${formatToResortDate(record.submitted_at)}, ${new Date(record.submitted_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true })}`
         : 'N/A';
 
-    doc.text(`Operational Date: ${operationalDateFormatted}`, 14, 50);
-    doc.text(`Agent In Charge: ${record.agent_name || ''}`, 14, 55);
-    doc.text(`Submission: ${submissionFormatted}`, 14, 60);
-    doc.text(`Report Status: ${(record.status || 'submitted').toUpperCase()}`, 14, 65);
+    doc.text(`Operational Date: ${operationalDateFormatted}`, 14, 41);
+    doc.text(`Agent In Charge: ${record.agent_name || ''}`, 14, 46);
+    doc.text(`Submission: ${submissionFormatted}`, 14, 51);
+    doc.text(`Report Status: ${(record.status || 'submitted').toUpperCase()}`, 14, 56);
 
     // Summary Statistics
     const completed = tasks.filter(t => t.isCompleted).length;
     doc.setFillColor(240, 248, 248);
-    doc.roundedRect(140, 42, 56, 25, 3, 3, 'F');
+    doc.roundedRect(140, 33, 56, 25, 3, 3, 'F');
     doc.setTextColor(0, 139, 139);
     doc.setFontSize(14);
     doc.setFont('helvetica', 'bold');
-    doc.text(`${tasks.length > 0 ? Math.round((completed/tasks.length)*100) : 0}%`, 148, 52);
+    doc.text(`${tasks.length > 0 ? Math.round((completed/tasks.length)*100) : 0}%`, 148, 43);
     doc.setFontSize(7);
     doc.setTextColor(100);
-    doc.text("Completion Rate", 148, 57);
+    doc.text("Completion Rate", 148, 48);
     doc.setFont('helvetica', 'bold');
-    doc.text(`Status: ${(record.status || 'submitted').toUpperCase()}`, 148, 62);
+    doc.text(`Status: ${(record.status || 'submitted').toUpperCase()}`, 148, 53);
 
     // Notes Section
     doc.setFontSize(10);
     doc.setTextColor(60, 60, 60);
     doc.setFont('helvetica', 'bold');
-    doc.text("Shift Notes & Observations:", 14, 78);
+    doc.text("Shift Notes & Observations:", 14, 68);
     doc.setFont('helvetica', 'italic');
     doc.setTextColor(80);
     const splitNotes = doc.splitTextToSize(record.notes || "No operational notes recorded for this shift.", 182);
-    doc.text(splitNotes, 14, 85);
+    doc.text(splitNotes, 14, 75);
 
     // Task Table - Category column removed
     const tableBody = tasks.map(t => [
@@ -247,7 +233,7 @@ export const ChecklistHistory: React.FC<ChecklistHistoryProps> = ({ userRole, ca
     ]);
 
     autoTable(doc, {
-        startY: 98 + (splitNotes.length * 5),
+        startY: 88 + (splitNotes.length * 5),
         head: [['Task Description', 'Status']],
         body: tableBody,
         headStyles: { 
@@ -258,7 +244,8 @@ export const ChecklistHistory: React.FC<ChecklistHistoryProps> = ({ userRole, ca
         columnStyles: { 1: { cellWidth: 40 } }
     });
 
-    window.open(doc.output('bloburl'), '_blank');
+    const safeShiftName = (record.shift_type || 'Shift').split(' ')[0];
+    doc.save(`Shift_Checklist_${safeShiftName}_${operationalDateFormatted}.pdf`);
   };
 
   return (
@@ -268,19 +255,48 @@ export const ChecklistHistory: React.FC<ChecklistHistoryProps> = ({ userRole, ca
           <h2 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
             <ClipboardList className="text-nova-teal" /> Checklist History
           </h2>
-          <p className="text-gray-500">View and audit previously submitted GSA shift checklists.</p>
+          <p className="text-gray-500">
+            Showing {filteredHistory.length} of {history.length} shift checklists (submitted &amp; drafts).
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-            <div className="relative w-full md:auto">
+            <div className="relative w-full md:w-auto">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
                 <input 
                     type="text" 
-                    placeholder="Search agent or date..."
+                    placeholder="Search agent, shift, or date..."
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    className="pl-10 pr-4 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-nova-teal w-full md:w-64"
+                    className="pl-10 pr-4 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-nova-teal w-full md:w-56 bg-white text-sm"
                 />
             </div>
+            <select
+                value={filterShift}
+                onChange={(e) => setFilterShift(e.target.value)}
+                className="px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-nova-teal bg-white text-sm text-gray-700 font-medium"
+            >
+                <option value="All">All Shifts</option>
+                <option value="Morning">Morning</option>
+                <option value="Afternoon">Afternoon</option>
+                <option value="Night">Night</option>
+            </select>
+            <select
+                value={filterStatus}
+                onChange={(e) => setFilterStatus(e.target.value as 'All' | 'submitted' | 'draft')}
+                className="px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-nova-teal bg-white text-sm text-gray-700 font-medium"
+            >
+                <option value="All">All Statuses</option>
+                <option value="submitted">Submitted</option>
+                <option value="draft">Draft</option>
+            </select>
+            <button
+                onClick={fetchHistory}
+                disabled={loading}
+                className="flex items-center justify-center gap-1.5 px-3 py-2 bg-white border border-gray-200 text-gray-600 rounded-lg text-sm font-medium hover:bg-gray-50 hover:text-nova-teal transition-all disabled:opacity-50 shadow-sm"
+                title="Refresh Checklist History"
+            >
+                <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+            </button>
             <button 
                 onClick={handleExportAllPDF}
                 disabled={filteredHistory.length === 0}
@@ -292,10 +308,21 @@ export const ChecklistHistory: React.FC<ChecklistHistoryProps> = ({ userRole, ca
       </div>
 
       <div className="bg-white rounded-xl shadow-sm border border-gray-100 flex-1 overflow-hidden flex flex-col">
-        {loading ? (
+        {fetchError ? (
+          <div className="flex-1 flex flex-col items-center justify-center text-red-500 p-6 text-center">
+            <AlertCircle size={40} className="mb-2" />
+            <p className="font-semibold">{fetchError}</p>
+            <button
+              onClick={fetchHistory}
+              className="mt-4 px-4 py-2 bg-nova-teal text-white rounded-lg text-sm font-bold hover:bg-teal-700 transition-colors"
+            >
+              Retry
+            </button>
+          </div>
+        ) : loading ? (
           <div className="flex-1 flex flex-col items-center justify-center text-gray-400">
              <Loader2 size={40} className="animate-spin mb-2" />
-             <p>Loading history...</p>
+             <p>Loading all checklists...</p>
           </div>
         ) : (
           <div className="overflow-auto flex-1">

@@ -25,7 +25,6 @@ const ALLOWED_TABLES = new Set([
   'users',
   'task_templates',
   'task_categories',
-  'occupancy',
   'completed_shifts',
   'guest_requests',
   'repeater_guests',
@@ -77,11 +76,33 @@ app.all('/api/supabase/rest/v1/{*splat}', async (req, res) => {
     }
 
     const hasBody = req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH';
-    const upstreamResponse = await fetch(targetUrl.toString(), {
+    const fetchOptions: RequestInit = {
       method: req.method,
       headers,
       body: hasBody && req.body !== undefined ? JSON.stringify(req.body) : undefined,
-    });
+    };
+
+    const isIdempotent = req.method === 'GET' || req.method === 'HEAD';
+    let upstreamResponse: Response | null = null;
+    let lastError: unknown = null;
+
+    for (let attempt = 0; attempt < (isIdempotent ? 2 : 1); attempt++) {
+      try {
+        upstreamResponse = await fetch(targetUrl.toString(), {
+          ...fetchOptions,
+          signal: AbortSignal.timeout(15000),
+        });
+        break;
+      } catch (err) {
+        lastError = err;
+        if (!isIdempotent || attempt === 1) throw err;
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    }
+
+    if (!upstreamResponse) {
+      throw lastError || new Error('Upstream request failed');
+    }
 
     const passResponseHeaders = ['content-type', 'content-range', 'location', 'preference-applied', 'content-profile'];
     for (const h of passResponseHeaders) {

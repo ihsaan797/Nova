@@ -40,12 +40,6 @@ export const USER_RIGHTS_DEFINITIONS: UserRightDefinition[] = [
     category: 'Module Access'
   },
   {
-    key: 'view_occupancy',
-    label: 'Occupancy Planner Module',
-    description: 'Access the daily room occupancy planner and forecasting.',
-    category: 'Module Access'
-  },
-  {
     key: 'view_checklist_management',
     label: 'Checklist Manager Module',
     description: 'Access shift task templates, categories, and checklist configuration.',
@@ -81,12 +75,6 @@ export const USER_RIGHTS_DEFINITIONS: UserRightDefinition[] = [
     key: 'action_manage_tasks',
     label: 'Manage Checklist Templates',
     description: 'Create, modify, and delete task templates and task categories.',
-    category: 'Shift Operations'
-  },
-  {
-    key: 'action_edit_occupancy',
-    label: 'Update Occupancy Rates',
-    description: 'Edit daily room occupancy percentages and seasonal markers.',
     category: 'Shift Operations'
   },
 
@@ -150,12 +138,10 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, UserRightKey[]> = {
     'view_checklist',
     'view_checklist_history',
     'view_reports',
-    'view_occupancy',
     'view_checklist_management',
     'action_submit_shift',
     'action_reopen_shift',
     'action_manage_tasks',
-    'action_edit_occupancy',
     'action_manage_requests',
     'action_manage_repeater',
     'action_export_data'
@@ -213,7 +199,6 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, UserRightKey[]> = {
     'view_repeater_guests',
     'view_checklist_history',
     'view_reports',
-    'view_occupancy',
     'action_export_data'
   ]
 };

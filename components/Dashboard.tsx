@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ShiftData, ShiftType, User, DailyOccupancy, GuestRequest } from '../types';
+import { ShiftData, ShiftType, User, GuestRequest } from '../types';
 import { CheckCircle2, Clock, AlertCircle, ArrowRight, Sun, CalendarCheck, BarChart3, BellRing, RefreshCw, Wifi } from 'lucide-react';
 import { getSmartTaskSuggestion } from '../services/geminiService';
 
@@ -10,7 +10,6 @@ interface DashboardProps {
   users: User[];
   currentUser: User | null;
   availableShifts: string[];
-  occupancyData: DailyOccupancy[];
   guestRequests: GuestRequest[];
   onShiftTypeChange?: (type: string) => void;
   onOpenView?: (view: string) => void;
@@ -38,7 +37,6 @@ const formatToResortDate = (dateInput: Date | string) => {
 export const Dashboard: React.FC<DashboardProps> = ({ 
   currentShift, 
   openChecklist, 
-  occupancyData, 
   availableShifts, 
   guestRequests, 
   onShiftTypeChange, 

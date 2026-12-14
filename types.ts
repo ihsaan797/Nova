@@ -47,7 +47,6 @@ export type UserRightKey =
   | 'view_checklist'
   | 'view_checklist_history'
   | 'view_reports'
-  | 'view_occupancy'
   | 'view_checklist_management'
   | 'view_user_management'
   | 'view_settings'
@@ -55,7 +54,6 @@ export type UserRightKey =
   | 'action_submit_shift'
   | 'action_reopen_shift'
   | 'action_manage_tasks'
-  | 'action_edit_occupancy'
   | 'action_manage_requests'
   | 'action_delete_requests'
   | 'action_manage_repeater'
@@ -98,13 +96,6 @@ export interface ShiftAssignment {
   date: string; // Format: YYYY-MM-DD
   shiftType: ShiftType;
   userId: string;
-}
-
-export interface DailyOccupancy {
-  date: string; // YYYY-MM-DD
-  percentage: number;
-  notes?: string;
-  isHighSeason?: boolean;
 }
 
 export type LoginFont = 'Inter' | 'Space Grotesk' | 'Righteous' | 'Playfair Display' | 'Montserrat';

@@ -5,14 +5,13 @@ import { Checklist } from './components/Checklist';
 import { Login } from './components/Login';
 import { UserManagement } from './components/UserManagement';
 import { ChecklistManagement } from './components/ChecklistManagement';
-import { OccupancyManagement } from './components/OccupancyManagement';
 import { Settings } from './components/Settings';
 import { ChecklistHistory } from './components/ChecklistHistory';
 import { GuestRequests } from './components/GuestRequests';
 import { RepeaterGuests } from './components/RepeaterGuests';
 import { Reports } from './components/Reports';
 import { UserProfile } from './components/UserProfile';
-import { ShiftData, ShiftType, TaskCategory, Task, User, UserRole, ShiftAssignment, AppConfig, TaskTemplate, DailyOccupancy, GuestRequest, RepeaterGuest, UserRightsConfig, UserRightKey } from './types';
+import { ShiftData, ShiftType, TaskCategory, Task, User, UserRole, ShiftAssignment, AppConfig, TaskTemplate, GuestRequest, RepeaterGuest, UserRightsConfig, UserRightKey } from './types';
 import { Menu, LogOut, Bell, AlertCircle, X, RefreshCw } from 'lucide-react';
 import { supabase } from './services/supabaseClient';
 import { fetchUserRightsConfig, saveUserRightsConfig, hasUserRight, getInitialRightsConfig, getUserDisplayTitle } from './services/permissions';
@@ -66,7 +65,6 @@ export const App: React.FC = () => {
 
     const [shiftTypes, setShiftTypes] = useState<string[]>(SHIFT_DEFINITIONS.map(s => `${s.name} Shift (${s.range})`));
     const [templates, setTemplates] = useState<TaskTemplate[]>([]);
-    const [occupancyData, setOccupancyData] = useState<DailyOccupancy[]>([]);
     const [guestRequests, setGuestRequests] = useState<GuestRequest[]>([]);
     const [repeaterGuests, setRepeaterGuests] = useState<RepeaterGuest[]>([]);
     const [submittedShiftsToday, setSubmittedShiftsToday] = useState<string[]>([]);
@@ -130,7 +128,27 @@ export const App: React.FC = () => {
         });
     };
 
+    const isFetchingRef = useRef(false);
+
+    const isTransientFetchError = (err: any) => {
+        const msg = String(err?.message || err || '');
+        return msg.includes('Failed to fetch') || msg.includes('NetworkError') || msg.includes('Load failed') || msg.includes('AbortError');
+    };
+
+    const logFetchIssue = (label: string, err: any, silent: boolean) => {
+        if (silent && (isTransientFetchError(err) || (typeof navigator !== 'undefined' && navigator.onLine === false))) {
+            console.warn(`${label} skipped (transient network interruption):`, err?.message || err);
+            return;
+        }
+        console.error(`${label}:`, err);
+    };
+
     const fetchAllData = async (silent = false) => {
+        if (silent && typeof navigator !== 'undefined' && navigator.onLine === false) return;
+        if (silent && typeof document !== 'undefined' && document.hidden) return;
+        if (isFetchingRef.current) return;
+
+        isFetchingRef.current = true;
         if (!silent) setIsSyncing(true);
         try {
             const opDate = getOperationalDate();
@@ -142,7 +160,7 @@ export const App: React.FC = () => {
             });
             
             const { data: userData, error: userError } = await supabase.from('users').select('*');
-            if (userError) console.error("Error fetching users:", userError);
+            if (userError) logFetchIssue("Error fetching users", userError, silent);
             
             if (userData) {
               const dbUsers: User[] = userData.map(u => ({
@@ -184,7 +202,7 @@ export const App: React.FC = () => {
             }
 
             const { data: tmplData, error: tmplError } = await supabase.from('task_templates').select('*');
-            if (tmplError) console.error("Error fetching task_templates:", tmplError);
+            if (tmplError) logFetchIssue("Error fetching task_templates", tmplError, silent);
             if (tmplData) {
               const mappedTemplates = tmplData.map((t: any) => ({
                   id: t.id, label: t.label, category: t.category, shiftType: t.shift_type
@@ -195,26 +213,11 @@ export const App: React.FC = () => {
               });
             }
 
-            const { data: occData, error: occError } = await supabase.from('occupancy').select('*');
-            if (occError) console.error("Error fetching occupancy:", occError);
-            if (occData) {
-              const mappedOcc: DailyOccupancy[] = occData.map((o: any) => ({
-                date: o.date,
-                percentage: Number(o.percentage ?? 65),
-                notes: o.notes || '',
-                isHighSeason: Boolean(o.is_high_season ?? o.isHighSeason ?? false)
-              }));
-              setOccupancyData(prev => {
-                if (JSON.stringify(prev) === JSON.stringify(mappedOcc)) return prev;
-                return mappedOcc;
-              });
-            }
-
             const { data: subData, error: subError } = await supabase
               .from('completed_shifts')
               .select('*')
               .eq('date', opDate);
-            if (subError) console.error("Error fetching completed_shifts:", subError);
+            if (subError) logFetchIssue("Error fetching completed_shifts", subError, silent);
             if (subData) {
               const mappedSub = subData
                 .filter((s: any) => s.status === 'submitted')
@@ -253,7 +256,7 @@ export const App: React.FC = () => {
             }
 
             const { data: grData, error: grError } = await supabase.from('guest_requests').select('*').order('created_at', { ascending: false });
-            if (grError) console.error("Error fetching guest_requests:", grError);
+            if (grError) logFetchIssue("Error fetching guest_requests", grError, silent);
             if (grData) {
               const mappedGr = grData.map(r => ({
                 id: r.id,
@@ -277,7 +280,7 @@ export const App: React.FC = () => {
             }
 
             const { data: rgData, error: rgError } = await supabase.from('repeater_guests').select('*').order('created_at', { ascending: false });
-            if (rgError) console.error("Error fetching repeater_guests:", rgError);
+            if (rgError) logFetchIssue("Error fetching repeater_guests", rgError, silent);
             if (rgData) {
               const mappedRg = rgData.map(r => ({
                 id: r.id,
@@ -301,7 +304,7 @@ export const App: React.FC = () => {
             }
 
             const { data: catData, error: catError } = await supabase.from('task_categories').select('name').order('name');
-            if (catError) console.error("Error fetching task_categories:", catError);
+            if (catError) logFetchIssue("Error fetching task_categories", catError, silent);
             if (catData?.length) {
                 const mappedCats = catData.map(c => c.name);
                 setCategories(prev => {
@@ -317,7 +320,7 @@ export const App: React.FC = () => {
             }
 
             const { data: settingsData, error: settingsError } = await supabase.from('settings').select('*').eq('id', 'global').maybeSingle();
-            if (settingsError) console.error("Error fetching settings:", settingsError);
+            if (settingsError) logFetchIssue("Error fetching settings", settingsError, silent);
             if (settingsData) {
               const newConfig = {
                 appName: settingsData.app_name || 'The HUB | Nova Maldives',
@@ -334,8 +337,9 @@ export const App: React.FC = () => {
 
             setLastUpdated(new Date());
         } catch (err) {
-            console.error("Error fetching data:", err);
+            logFetchIssue("Error fetching data", err, silent);
         } finally {
+            isFetchingRef.current = false;
             if (!silent) setIsSyncing(false);
         }
     };
@@ -358,8 +362,19 @@ export const App: React.FC = () => {
             fetchAllData(true);
         }, 15000);
 
+        const handleResumeSync = () => {
+            if (!document.hidden && navigator.onLine !== false) {
+                fetchAllData(true);
+            }
+        };
+
+        document.addEventListener('visibilitychange', handleResumeSync);
+        window.addEventListener('online', handleResumeSync);
+
         return () => {
             clearInterval(pollInterval);
+            document.removeEventListener('visibilitychange', handleResumeSync);
+            window.removeEventListener('online', handleResumeSync);
         };
     }, [isLiveSyncEnabled]);
 
@@ -415,7 +430,6 @@ export const App: React.FC = () => {
 
     const initTasksForShift = (type: string, user: User, latestTemplates?: TaskTemplate[]): ShiftData => {
         const opDate = getOperationalDate();
-        const todayOcc = occupancyData.find(d => d.date === opDate)?.percentage || 75;
         
         // Ensure we handle both short names (Morning) and long names (Morning Shift...)
         const baseType = (type || '').split(' ')[0].toUpperCase(); 
@@ -443,7 +457,7 @@ export const App: React.FC = () => {
             tasks: shiftTasks,
             status: 'draft',
             agentName: user.name,
-            occupancy: todayOcc,
+            occupancy: 75,
             notes: ''
         };
     };
@@ -825,7 +839,6 @@ export const App: React.FC = () => {
                             'checklist': 'view_checklist',
                             'checklist-history': 'view_checklist_history',
                             'reports': 'view_reports',
-                            'occupancy': 'view_occupancy',
                             'checklist-management': 'view_checklist_management',
                             'users': 'view_user_management',
                             'settings': 'view_settings',
@@ -853,7 +866,7 @@ export const App: React.FC = () => {
                         }
 
                         switch(currentView) {
-                            case 'dashboard': return <Dashboard currentShift={currentShift} startNewShift={()=>{}} openChecklist={() => setCurrentView('checklist')} users={users} currentUser={currentUser} availableShifts={shiftTypes} occupancyData={occupancyData} guestRequests={guestRequests} onShiftTypeChange={(t) => handleShiftTypeChange(t)} onOpenView={(view) => setCurrentView(view)} isSyncing={isSyncing} isLiveSync={isLiveSyncEnabled} onToggleLiveSync={toggleLiveSync} lastUpdated={lastUpdated} onRefresh={fetchAllData} />;
+                            case 'dashboard': return <Dashboard currentShift={currentShift} startNewShift={()=>{}} openChecklist={() => setCurrentView('checklist')} users={users} currentUser={currentUser} availableShifts={shiftTypes} guestRequests={guestRequests} onShiftTypeChange={(t) => handleShiftTypeChange(t)} onOpenView={(view) => setCurrentView(view)} isSyncing={isSyncing} isLiveSync={isLiveSyncEnabled} onToggleLiveSync={toggleLiveSync} lastUpdated={lastUpdated} onRefresh={fetchAllData} />;
                             case 'repeater-guests': return (
                                 <RepeaterGuests 
                                     guests={repeaterGuests} 
@@ -996,29 +1009,6 @@ export const App: React.FC = () => {
                                     }} 
                                 />
                             );
-                            case 'occupancy': return (
-                              <OccupancyManagement
-                                occupancyData={occupancyData}
-                                onUpdateOccupancy={async (d) => {
-                                  try {
-                                    const rows = d.map(item => ({
-                                      date: item.date,
-                                      percentage: Number(item.percentage ?? 65),
-                                      notes: item.notes || '',
-                                      is_high_season: Boolean(item.isHighSeason ?? false),
-                                      updated_at: new Date().toISOString()
-                                    }));
-                                    if (rows.length > 0) {
-                                      const { error } = await supabase.from('occupancy').upsert(rows, { onConflict: 'date' });
-                                      if (error) throw error;
-                                    }
-                                    setOccupancyData(d);
-                                  } catch (err: any) {
-                                    alert("Error saving occupancy: " + err.message);
-                                  }
-                                }}
-                              />
-                            );
                             case 'checklist-management': return (
                               <ChecklistManagement
                                 templates={templates}
@@ -1086,7 +1076,7 @@ export const App: React.FC = () => {
                                 }
                                 setUsers(prev => prev.map(usr => usr.id === u.id ? u : usr)); 
                             }} />;
-                            default: return <Dashboard currentShift={currentShift} startNewShift={()=>{}} openChecklist={() => setCurrentView('checklist')} users={users} currentUser={currentUser} availableShifts={shiftTypes} occupancyData={occupancyData} guestRequests={guestRequests} onShiftTypeChange={(t) => handleShiftTypeChange(t)} onOpenView={(view) => setCurrentView(view)} isSyncing={isSyncing} isLiveSync={isLiveSyncEnabled} onToggleLiveSync={toggleLiveSync} lastUpdated={lastUpdated} onRefresh={fetchAllData} />;
+                            default: return <Dashboard currentShift={currentShift} startNewShift={()=>{}} openChecklist={() => setCurrentView('checklist')} users={users} currentUser={currentUser} availableShifts={shiftTypes} guestRequests={guestRequests} onShiftTypeChange={(t) => handleShiftTypeChange(t)} onOpenView={(view) => setCurrentView(view)} isSyncing={isSyncing} isLiveSync={isLiveSyncEnabled} onToggleLiveSync={toggleLiveSync} lastUpdated={lastUpdated} onRefresh={fetchAllData} />;
                         }
                     })()}
                  </div>

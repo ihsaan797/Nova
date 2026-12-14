@@ -5,6 +5,7 @@ import { supabase } from '../services/supabaseClient';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
+import { drawPdfHeader, getCachedPdfLogo, preparePdfLogo } from '../services/pdfLogo';
 
 interface ReportsProps {
   appConfig: AppConfig;
@@ -84,35 +85,35 @@ export const Reports: React.FC<ReportsProps> = ({ appConfig }) => {
     fetchReportData();
   }, [reportType, selectedDate, selectedMonth, selectedYear, customStartDate, customEndDate]);
 
+  useEffect(() => {
+    if (appConfig.logoUrl) {
+      preparePdfLogo(appConfig.logoUrl);
+    }
+  }, [appConfig.logoUrl]);
+
   const getReportTitle = () => {
     if (reportType === 'daily') return `Daily Guest Request Report - ${selectedDate}`;
     if (reportType === 'monthly') return `Monthly Guest Request Report - ${months[selectedMonth]} ${selectedYear}`;
     return `Custom Guest Request Report - ${customStartDate} to ${customEndDate}`;
   };
 
-  const handleExportPDF = () => {
+  const handleExportPDF = async () => {
     if (reportData.length === 0) return;
 
     const doc = new jsPDF('l', 'mm', 'a4');
     const title = getReportTitle();
-    
-    // Header
-    doc.setFillColor(0, 139, 139); // Nova Teal
-    doc.rect(0, 0, 297, 24, 'F');
-    
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(18);
-    doc.setFont('helvetica', 'bold');
-    doc.text(appConfig.appName.toUpperCase(), 14, 16);
-    
-    doc.setTextColor(60, 60, 60);
-    doc.setFontSize(14);
-    doc.text(title, 14, 35);
+    const logo = getCachedPdfLogo(appConfig.logoUrl) ?? (await preparePdfLogo(appConfig.logoUrl));
+
+    drawPdfHeader(doc, {
+      brandTitle: appConfig.appName || 'NOVA MALDIVES',
+      reportTitle: title,
+      logo: logo ?? null,
+    });
     
     doc.setFontSize(10);
     doc.setTextColor(100);
     doc.setFont('helvetica', 'normal');
-    doc.text(`Generated on: ${new Date().toLocaleString()}`, 14, 42);
+    doc.text(`Generated on: ${new Date().toLocaleString()}`, 14, 33);
 
     const tableBody = reportData.map(req => [
       new Date(req.createdAt).toLocaleDateString(),
@@ -126,7 +127,7 @@ export const Reports: React.FC<ReportsProps> = ({ appConfig }) => {
     ]);
 
     autoTable(doc, {
-      startY: 50,
+      startY: 40,
       head: [['Date', 'Room', 'Guest', 'Category', 'Status', 'Priority', 'Description', 'Logged By']],
       body: tableBody,
       headStyles: { fillColor: [0, 139, 139] },

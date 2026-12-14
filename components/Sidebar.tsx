@@ -1,5 +1,5 @@
 import React from 'react';
-import { LayoutDashboard, CheckSquare, History, Settings, LifeBuoy, BarChart3, Users, Briefcase, ListChecks, TrendingUp, BellRing, X, ClipboardList, Star, UserCircle } from 'lucide-react';
+import { LayoutDashboard, CheckSquare, History, Settings, LifeBuoy, BarChart3, Users, Briefcase, ListChecks, BellRing, X, ClipboardList, Star, UserCircle } from 'lucide-react';
 import { UserRole, AppConfig, User, UserRightsConfig, UserRightKey } from '../types';
 import { hasUserRight } from '../services/permissions';
 
@@ -39,7 +39,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'checklist', label: 'Shift Check List', icon: <CheckSquare size={20} />, requiredRight: 'view_checklist' },
     { id: 'checklist-history', label: 'Checklist History', icon: <ClipboardList size={20} />, requiredRight: 'view_checklist_history' },
     { id: 'reports', label: 'Reports', icon: <BarChart3 size={20} />, requiredRight: 'view_reports' },
-    { id: 'occupancy', label: 'Occupancy Planner', icon: <TrendingUp size={20} />, requiredRight: 'view_occupancy' },
     { id: 'checklist-management', label: 'Checklist Manager', icon: <ListChecks size={20} />, requiredRight: 'view_checklist_management' },
     { id: 'users', label: 'Team Management', icon: <Users size={20} />, requiredRight: 'view_user_management' },
     { id: 'settings', label: 'Settings', icon: <Settings size={20} />, requiredRight: 'view_settings' },

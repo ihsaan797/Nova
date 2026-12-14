@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { RepeaterGuest, User as AppUser } from '../types';
 import { Search, Plus, Edit2, Trash2, User, Home, Calendar, Star, MessageSquare, X, Save, Filter, Download, FileText, RotateCcw, Users, Trash } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { drawPdfHeader, getCachedPdfLogo, preparePdfLogo } from '../services/pdfLogo';
 
 interface RepeaterGuestsProps {
   guests: RepeaterGuest[];
@@ -71,6 +72,12 @@ export const RepeaterGuests: React.FC<RepeaterGuestsProps> = ({
   const [departureDate, setDepartureDate] = useState('');
   const [preferences, setPreferences] = useState('');
   const [notes, setNotes] = useState('');
+
+  useEffect(() => {
+    if (logoUrl) {
+      preparePdfLogo(logoUrl);
+    }
+  }, [logoUrl]);
 
   const resetForm = () => {
     setGuestNames(['']);
@@ -173,32 +180,24 @@ export const RepeaterGuests: React.FC<RepeaterGuestsProps> = ({
     }
   };
 
-  const exportInHousePDF = () => {
+  const exportInHousePDF = async () => {
     const inHouse = guests.filter(g => calculateStatus(g.arrivalDate, g.departureDate) === 'In-House' || calculateStatus(g.arrivalDate, g.departureDate) === 'Due-Out');
     
     const doc = new jsPDF({ orientation: 'landscape' });
-    
-    // Header
-    doc.setFontSize(18);
-    doc.setTextColor(0, 128, 128); // Nova Teal
-    doc.text('In-House Repeater Guests Report', 14, 22);
+    const logo = getCachedPdfLogo(logoUrl) ?? (await preparePdfLogo(logoUrl));
 
-    if (logoUrl) {
-      try {
-        const isDataUri = logoUrl.startsWith('data:image/');
-        const format = isDataUri ? logoUrl.split(';')[0].split('/')[1].toUpperCase() : 'PNG';
-        doc.addImage(logoUrl, format, 250, 5, 35, 35);
-      } catch (e) {
-        console.warn("Could not add logo to PDF:", e);
-      }
-    }
+    drawPdfHeader(doc, {
+      brandTitle: 'NOVA MALDIVES',
+      reportTitle: 'In-House Repeater Guests Report',
+      logo: logo ?? null,
+    });
     
     const now = new Date();
     const generatedDate = `${String(now.getDate()).padStart(2, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${now.getFullYear()} ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
     
     doc.setFontSize(10);
     doc.setTextColor(100);
-    doc.text(`Generated on: ${generatedDate}`, 14, 30);
+    doc.text(`Generated on: ${generatedDate}`, 14, 33);
     
     const tableData = inHouse.map(g => [
       g.roomNumber || 'TBA',
@@ -213,7 +212,7 @@ export const RepeaterGuests: React.FC<RepeaterGuestsProps> = ({
     ]);
 
     autoTable(doc, {
-      startY: 35,
+      startY: 39,
       head: [['Room', 'Room Move', 'Guest Names', 'Visits', 'Arrival', 'Departure', 'Last Visit', 'Status', 'Remarks']],
       body: tableData,
       headStyles: { fillColor: [0, 128, 128] },
