@@ -380,12 +380,26 @@ export const App: React.FC = () => {
             const { data: settingsData, error: settingsError } = await supabase.from('settings').select('*').eq('id', 'global').maybeSingle();
             if (settingsError) logFetchIssue("Error fetching settings", settingsError, silent);
             if (settingsData) {
+              let parsedSupport = settingsData.support_message || '';
+              let ribbonEnabled = false;
+              let ribbonText = '';
+              try {
+                const json = JSON.parse(parsedSupport);
+                if (json && typeof json === 'object') {
+                  parsedSupport = json.supportMessage || '';
+                  ribbonEnabled = Boolean(json.ribbonEnabled);
+                  ribbonText = json.ribbonText || '';
+                }
+              } catch {}
+
               const newConfig = {
                 appName: settingsData.app_name || 'The HUB | Nova Maldives',
                 logoUrl: settingsData.logo_url || '',
                 loginBgUrl: settingsData.login_bg_url || '',
                 loginFont: (settingsData.login_font as any) || 'Righteous',
-                supportMessage: settingsData.support_message || ''
+                supportMessage: parsedSupport,
+                ribbonEnabled,
+                ribbonText,
               };
               setAppConfig(prev => {
                 if (JSON.stringify(prev) === JSON.stringify(newConfig)) return prev;
@@ -958,10 +972,11 @@ export const App: React.FC = () => {
                     localUpdates.followUp1 = nextF1;
                     dbUpdates.follow_up_1_date = schedule.followUp1Date;
                 }
-                if (!record.followUp2.done && record.followUp2.date !== schedule.followUp2Date) {
-                    const nextF2 = { ...record.followUp2, date: schedule.followUp2Date };
+                const nextF2Date = schedule.followUp2Date || schedule.followUp1Date;
+                if (!record.followUp2.done && record.followUp2.date !== nextF2Date) {
+                    const nextF2 = { ...record.followUp2, date: nextF2Date };
                     localUpdates.followUp2 = nextF2;
-                    dbUpdates.follow_up_2_date = schedule.followUp2Date;
+                    dbUpdates.follow_up_2_date = nextF2Date;
                 }
                 if (schedule.isLongStay) {
                     const nextF3Date = schedule.followUp3Date || record.departureDate;
@@ -1186,7 +1201,7 @@ export const App: React.FC = () => {
                         }
 
                         switch(currentView) {
-                            case 'dashboard': return <Dashboard currentShift={currentShift} startNewShift={()=>{}} openChecklist={() => setCurrentView('checklist')} users={users} currentUser={currentUser} availableShifts={shiftTypes} guestRequests={guestRequests} onShiftTypeChange={(t) => handleShiftTypeChange(t)} onOpenView={(view) => setCurrentView(view)} isSyncing={isSyncing} isLiveSync={isLiveSyncEnabled} onToggleLiveSync={toggleLiveSync} lastUpdated={lastUpdated} onRefresh={fetchAllData} />;
+                            case 'dashboard': return <Dashboard currentShift={currentShift} startNewShift={()=>{}} openChecklist={() => setCurrentView('checklist')} users={users} currentUser={currentUser} availableShifts={shiftTypes} guestRequests={guestRequests} onShiftTypeChange={(t) => handleShiftTypeChange(t)} onOpenView={(view) => setCurrentView(view)} isSyncing={isSyncing} isLiveSync={isLiveSyncEnabled} onToggleLiveSync={toggleLiveSync} lastUpdated={lastUpdated} onRefresh={fetchAllData} appConfig={appConfig} />;
                             case 'repeater-guests': return (
                                 <RepeaterGuests 
                                     guests={repeaterGuests} 
@@ -1393,13 +1408,18 @@ export const App: React.FC = () => {
                                 config={appConfig}
                                 onSave={async (c) => {
                                   try {
+                                    const supportPayload = JSON.stringify({
+                                      supportMessage: c.supportMessage,
+                                      ribbonEnabled: c.ribbonEnabled,
+                                      ribbonText: c.ribbonText
+                                    });
                                     const { error } = await supabase.from('settings').upsert({
                                       id: 'global',
                                       app_name: c.appName,
                                       logo_url: c.logoUrl,
                                       login_bg_url: c.loginBgUrl,
                                       login_font: c.loginFont,
-                                      support_message: c.supportMessage,
+                                      support_message: supportPayload,
                                       updated_at: new Date().toISOString()
                                     }, { onConflict: 'id' });
                                     if (error) throw error;
@@ -1419,7 +1439,7 @@ export const App: React.FC = () => {
                                 }
                                 setUsers(prev => prev.map(usr => usr.id === u.id ? u : usr)); 
                             }} />;
-                            default: return <Dashboard currentShift={currentShift} startNewShift={()=>{}} openChecklist={() => setCurrentView('checklist')} users={users} currentUser={currentUser} availableShifts={shiftTypes} guestRequests={guestRequests} onShiftTypeChange={(t) => handleShiftTypeChange(t)} onOpenView={(view) => setCurrentView(view)} isSyncing={isSyncing} isLiveSync={isLiveSyncEnabled} onToggleLiveSync={toggleLiveSync} lastUpdated={lastUpdated} onRefresh={fetchAllData} />;
+                            default: return <Dashboard currentShift={currentShift} startNewShift={()=>{}} openChecklist={() => setCurrentView('checklist')} users={users} currentUser={currentUser} availableShifts={shiftTypes} guestRequests={guestRequests} onShiftTypeChange={(t) => handleShiftTypeChange(t)} onOpenView={(view) => setCurrentView(view)} isSyncing={isSyncing} isLiveSync={isLiveSyncEnabled} onToggleLiveSync={toggleLiveSync} lastUpdated={lastUpdated} onRefresh={fetchAllData} appConfig={appConfig} />;
                         }
                     })()}
                  </div>

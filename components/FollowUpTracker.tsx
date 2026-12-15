@@ -19,10 +19,12 @@ import {
   Upload,
   Download,
   SlidersHorizontal,
-  RotateCcw
+  RotateCcw,
+  FileSpreadsheet
 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import * as XLSX from 'xlsx';
 import { drawPdfHeader, getCachedPdfLogo, preparePdfLogo } from '../services/pdfLogo';
 import {
   DEFAULT_FOLLOW_UP_INTERVALS,
@@ -656,6 +658,18 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
   const [recalculatePending, setRecalculatePending] = useState(true);
   const [isSavingIntervals, setIsSavingIntervals] = useState(false);
 
+  // Monthly Report Modal State (based on stay dates)
+  const [isMonthlyReportOpen, setIsMonthlyReportOpen] = useState(false);
+  const [reportMonthNum, setReportMonthNum] = useState<number>(() => Number(getLocalTodayIso().slice(5, 7)));
+  const [reportYearNum, setReportYearNum] = useState<number>(() => Number(getLocalTodayIso().slice(0, 4)));
+  const [reportStayBasis, setReportStayBasis] = useState<'overlap' | 'arrival' | 'departure'>('overlap');
+  const [reportGsaFilter, setReportGsaFilter] = useState<string>(
+    canViewAllFollowUps ? 'All' : 'MY_GUESTS'
+  );
+  const [reportStatusFilter, setReportStatusFilter] = useState<
+    'All' | 'In-House' | 'Checked-Out' | 'Expected' | 'Due-Out' | 'Due Today' | 'Overdue' | 'Completed'
+  >('All');
+
   // Modal Form State
   const [roomNumber, setRoomNumber] = useState('');
   const [roomMove, setRoomMove] = useState('');
@@ -677,6 +691,7 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
 
   useEffect(() => {
     setSelectedGsaFilter(canViewAllFollowUps ? 'All' : 'MY_GUESTS');
+    setReportGsaFilter(canViewAllFollowUps ? 'All' : 'MY_GUESTS');
   }, [canViewAllFollowUps, currentUser.id]);
 
   // Active GSA / FOE / AFMO / FOM team members shown in Follow Up Tracker GSA dropdowns
@@ -705,6 +720,13 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
     return Array.from(names).sort((a, b) => a.localeCompare(b));
   }, [assignableGsas]);
 
+  const formatMonthLabel = (yyyyMm: string): string => {
+    const [y, m] = yyyyMm.split('-').map(Number);
+    if (!y || !m) return yyyyMm;
+    const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    return `${months[m - 1]} ${y}`;
+  };
+
   const isGuestAssignedToUser = (record: GuestFollowUp, user: User) => {
     if (record.assignedGsaId && record.assignedGsaId === user.id) return true;
     const assignedName = (record.assignedGsaName || '').trim().toLowerCase();
@@ -722,6 +744,13 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
       record.departureDate,
       activeIntervals
     );
+
+    if (schedule.isShortStay) {
+      return [
+        { key: 'followUp1', title: 'Follow-Up 1 · 2nd Day', entry: record.followUp1 },
+      ];
+    }
+
     const f1Label = formatFirstFollowUpLabel(activeIntervals.firstFollowUpDaysAfterArrival);
     const f2MidLabel = formatSecondFollowUpLabel(activeIntervals);
     const preDepLabel = formatPreDepLabel(activeIntervals.preDepartureDaysBefore);
@@ -803,7 +832,7 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
 
       return matchesSearch && matchesGsa && matchesStatus;
     });
-  }, [accessibleFollowUps, searchTerm, effectiveGsaFilter, statusFilter, currentUser, todayIso]);
+  }, [accessibleFollowUps, searchTerm, effectiveGsaFilter, statusFilter, currentUser, todayIso, activeIntervals]);
 
   const resetForm = () => {
     setRoomNumber('');
@@ -933,7 +962,15 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
       const schedule =
         arrIso && depIso
           ? computeFollowUpSchedule(arrIso, depIso, activeIntervals)
-          : { stayDays: 1, isLongStay: false, followUp1Date: '', followUp2Date: '', followUp3Date: null };
+          : {
+              stayDays: 1,
+              followUpCount: 1 as const,
+              isShortStay: true,
+              isLongStay: false,
+              followUp1Date: '',
+              followUp2Date: null,
+              followUp3Date: null,
+            };
 
       return {
         rowNumber,
@@ -947,7 +984,7 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
         contactsTaken: contacts,
         remarks,
         stayDays: schedule.stayDays,
-        followUpCount: schedule.isLongStay ? 3 : 2,
+        followUpCount: schedule.followUpCount,
         error,
         warning,
       };
@@ -1018,7 +1055,11 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
             assignedGsaName: r.assignedGsaName,
             assignedBy: r.assignedGsaId ? currentUser.name : undefined,
             followUp1: { date: schedule.followUp1Date, done: false, remarks: '' },
-            followUp2: { date: schedule.followUp2Date, done: false, remarks: '' },
+            followUp2: {
+              date: schedule.followUp2Date || schedule.followUp1Date,
+              done: false,
+              remarks: '',
+            },
             followUp3: schedule.isLongStay
               ? { date: schedule.followUp3Date || r.departureDate, done: false, remarks: '' }
               : null,
@@ -1093,7 +1134,7 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
         };
         const nextFollowUp2: FollowUpEntry = {
           ...editingRecord.followUp2,
-          date: schedule.followUp2Date,
+          date: schedule.followUp2Date || schedule.followUp1Date,
         };
         const nextFollowUp3: FollowUpEntry | null = schedule.isLongStay
           ? {
@@ -1133,7 +1174,11 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
           assignedGsaName,
           assignedBy: selectedGsa ? currentUser.name : undefined,
           followUp1: { date: schedule.followUp1Date, done: false, remarks: '' },
-          followUp2: { date: schedule.followUp2Date, done: false, remarks: '' },
+          followUp2: {
+            date: schedule.followUp2Date || schedule.followUp1Date,
+            done: false,
+            remarks: '',
+          },
           followUp3: schedule.isLongStay
             ? { date: schedule.followUp3Date || departureDate, done: false, remarks: '' }
             : null,
@@ -1361,14 +1406,20 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
             statusTextColor ? { textColor: statusTextColor, fontStyle: 'bold' } : undefined
           ),
           cellWithHighlight(
-            `${formatResortDate(r.arrivalDate)} to ${formatResortDate(r.departureDate)}\n(${schedule.stayDays} nights | ${schedule.isLongStay ? '3 follow-ups' : '2 follow-ups'})`
+            `${formatResortDate(r.arrivalDate)} to ${formatResortDate(r.departureDate)}\n(${schedule.stayDays} ${schedule.stayDays === 1 ? 'night' : 'nights'} | ${schedule.followUpCount} ${schedule.followUpCount === 1 ? 'follow-up' : 'follow-ups'})`
           ),
           cellWithHighlight(r.contactsTaken ? 'Yes' : 'No'),
           cellWithHighlight(r.remarks?.trim() || '-'),
           cellWithHighlight(formatSlotCell(r.followUp1)),
-          cellWithHighlight(formatSlotCell(r.followUp2)),
           cellWithHighlight(
-            schedule.isLongStay ? formatSlotCell(r.followUp3) : `N/A (<=${activeIntervals.longStayThresholdDays} nights)`
+            schedule.isShortStay ? 'N/A (<=3 nights)' : formatSlotCell(r.followUp2)
+          ),
+          cellWithHighlight(
+            schedule.isLongStay
+              ? formatSlotCell(r.followUp3)
+              : schedule.isShortStay
+                ? 'N/A (<=3 nights)'
+                : `N/A (<=${activeIntervals.longStayThresholdDays} nights)`
           ),
         ]);
       });
@@ -1409,6 +1460,463 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
     doc.save(`Follow_Up_Tracker_${todayIso}.pdf`);
   };
 
+  const reportYearOptions = useMemo(() => {
+    const currentY = Number(todayIso.slice(0, 4));
+    const years = new Set<number>([currentY - 2, currentY - 1, currentY, currentY + 1]);
+    followUps.forEach((r) => {
+      const ay = Number((r.arrivalDate || '').slice(0, 4));
+      const dy = Number((r.departureDate || '').slice(0, 4));
+      if (ay >= 2000 && ay <= 2100) years.add(ay);
+      if (dy >= 2000 && dy <= 2100) years.add(dy);
+    });
+    return Array.from(years).sort((a, b) => b - a);
+  }, [followUps, todayIso]);
+
+  const reportMonthKey = `${reportYearNum}-${String(reportMonthNum).padStart(2, '0')}`;
+  const reportMonthStart = `${reportMonthKey}-01`;
+  const reportMonthLastDay = new Date(reportYearNum, reportMonthNum, 0).getDate();
+  const reportMonthEnd = `${reportMonthKey}-${String(reportMonthLastDay).padStart(2, '0')}`;
+  const reportNextMonthStart = addUtcDays(reportMonthEnd, 1);
+
+  const getNightsInMonth = (arrival: string, departure: string): number => {
+    const arrMs = parseUtcDate(arrival);
+    const depMs = parseUtcDate(departure);
+    const mStartMs = parseUtcDate(reportMonthStart);
+    const mNextMs = parseUtcDate(reportNextMonthStart);
+    if (arrMs === null || depMs === null || mStartMs === null || mNextMs === null) return 0;
+    if (arrMs === depMs) {
+      return arrival >= reportMonthStart && arrival <= reportMonthEnd ? 1 : 0;
+    }
+    const effStart = Math.max(arrMs, mStartMs);
+    const effEnd = Math.min(depMs, mNextMs);
+    if (effEnd <= effStart) return 0;
+    return Math.round((effEnd - effStart) / (24 * 60 * 60 * 1000));
+  };
+
+  const effectiveReportGsaFilter = canViewAllFollowUps ? reportGsaFilter : 'MY_GUESTS';
+
+  const monthlyReportRecords = useMemo(() => {
+    return accessibleFollowUps
+      .filter((record) => {
+        if (!record.arrivalDate || !record.departureDate) return false;
+
+        let matchesStayMonth = false;
+        if (reportStayBasis === 'overlap') {
+          matchesStayMonth =
+            record.arrivalDate <= reportMonthEnd && record.departureDate >= reportMonthStart;
+        } else if (reportStayBasis === 'arrival') {
+          matchesStayMonth =
+            record.arrivalDate >= reportMonthStart && record.arrivalDate <= reportMonthEnd;
+        } else {
+          matchesStayMonth =
+            record.departureDate >= reportMonthStart && record.departureDate <= reportMonthEnd;
+        }
+        if (!matchesStayMonth) return false;
+
+        let matchesGsa = true;
+        if (effectiveReportGsaFilter === 'MY_GUESTS') {
+          matchesGsa = isGuestAssignedToUser(record, currentUser);
+        } else if (effectiveReportGsaFilter === 'UNASSIGNED') {
+          matchesGsa = !record.assignedGsaName || record.assignedGsaName === 'Unassigned';
+        } else if (effectiveReportGsaFilter !== 'All') {
+          matchesGsa =
+            (record.assignedGsaName || '').trim().toLowerCase() ===
+            effectiveReportGsaFilter.trim().toLowerCase();
+        }
+        if (!matchesGsa) return false;
+
+        if (reportStatusFilter === 'All') return true;
+        if (reportStatusFilter === 'Due Today') return isRecordDueToday(record);
+        if (reportStatusFilter === 'Overdue') return isRecordOverdue(record);
+        if (reportStatusFilter === 'Completed') return isRecordCompleted(record);
+        const stayStatus = getGuestStayStatus(record.arrivalDate, record.departureDate, todayIso);
+        return stayStatus === reportStatusFilter;
+      })
+      .sort((a, b) => {
+        const dateCmp = a.arrivalDate.localeCompare(b.arrivalDate);
+        if (dateCmp !== 0) return dateCmp;
+        return (a.roomNumber || '').localeCompare(b.roomNumber || '', undefined, { numeric: true });
+      });
+  }, [
+    accessibleFollowUps,
+    reportMonthStart,
+    reportMonthEnd,
+    reportStayBasis,
+    effectiveReportGsaFilter,
+    reportStatusFilter,
+    currentUser,
+    todayIso,
+    activeIntervals,
+  ]);
+
+  const monthlyGsaSummary = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        gsaName: string;
+        guests: number;
+        nightsInMonth: number;
+        contactsTaken: number;
+        totalSlots: number;
+        doneSlots: number;
+        overdueSlots: number;
+      }
+    >();
+
+    monthlyReportRecords.forEach((r) => {
+      const gsa = (r.assignedGsaName || 'Unassigned').trim() || 'Unassigned';
+      const slots = getRecordSlots(r);
+      const doneCount = slots.filter((s) => s.entry.done).length;
+      const overdueCount = slots.filter((s) => !s.entry.done && s.entry.date < todayIso).length;
+      const nightsInMonth = getNightsInMonth(r.arrivalDate, r.departureDate);
+
+      const cur = map.get(gsa) || {
+        gsaName: gsa,
+        guests: 0,
+        nightsInMonth: 0,
+        contactsTaken: 0,
+        totalSlots: 0,
+        doneSlots: 0,
+        overdueSlots: 0,
+      };
+      cur.guests += 1;
+      cur.nightsInMonth += nightsInMonth;
+      cur.contactsTaken += r.contactsTaken ? 1 : 0;
+      cur.totalSlots += slots.length;
+      cur.doneSlots += doneCount;
+      cur.overdueSlots += overdueCount;
+      map.set(gsa, cur);
+    });
+
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.gsaName === 'Unassigned') return 1;
+      if (b.gsaName === 'Unassigned') return -1;
+      return a.gsaName.localeCompare(b.gsaName);
+    });
+  }, [monthlyReportRecords, todayIso, activeIntervals, reportMonthStart, reportMonthEnd]);
+
+  const monthlyReportTotals = useMemo(() => {
+    return monthlyGsaSummary.reduce(
+      (acc, row) => ({
+        guests: acc.guests + row.guests,
+        nightsInMonth: acc.nightsInMonth + row.nightsInMonth,
+        contactsTaken: acc.contactsTaken + row.contactsTaken,
+        totalSlots: acc.totalSlots + row.totalSlots,
+        doneSlots: acc.doneSlots + row.doneSlots,
+        overdueSlots: acc.overdueSlots + row.overdueSlots,
+      }),
+      { guests: 0, nightsInMonth: 0, contactsTaken: 0, totalSlots: 0, doneSlots: 0, overdueSlots: 0 }
+    );
+  }, [monthlyGsaSummary]);
+
+  const handleOpenMonthlyReport = () => {
+    setReportGsaFilter(canViewAllFollowUps ? selectedGsaFilter : 'MY_GUESTS');
+    setIsMonthlyReportOpen(true);
+  };
+
+  const getReportStayBasisLabel = (basis: 'overlap' | 'arrival' | 'departure') => {
+    if (basis === 'arrival') return 'Arrivals in Month';
+    if (basis === 'departure') return 'Departures in Month';
+    return 'All Stays Overlapping Month';
+  };
+
+  const getReportGsaLabel = () => {
+    if (effectiveReportGsaFilter === 'All') return 'All GSAs';
+    if (effectiveReportGsaFilter === 'MY_GUESTS') return currentUser.name;
+    if (effectiveReportGsaFilter === 'UNASSIGNED') return 'Unassigned';
+    return effectiveReportGsaFilter;
+  };
+
+  const handleDownloadMonthlyPdf = async () => {
+    if (monthlyReportRecords.length === 0) return;
+
+    const doc = new jsPDF('l', 'mm', 'a4');
+    const logo = getCachedPdfLogo(logoUrl) ?? (await preparePdfLogo(logoUrl));
+    const monthLabel = formatMonthLabel(reportMonthKey);
+
+    drawPdfHeader(doc, {
+      brandTitle: 'NOVA MALDIVES',
+      reportTitle: `MONTHLY FOLLOW UP REPORT — ${monthLabel.toUpperCase()}`,
+      logo: logo ?? null,
+      marginX: 12,
+    });
+
+    const gsaLabel = getReportGsaLabel();
+    const basisLabel = getReportStayBasisLabel(reportStayBasis);
+    const completionPct =
+      monthlyReportTotals.totalSlots > 0
+        ? Math.round((monthlyReportTotals.doneSlots / monthlyReportTotals.totalSlots) * 100)
+        : 0;
+
+    doc.setFontSize(8.5);
+    doc.setTextColor(90);
+    doc.text(
+      `Stay Month: ${monthLabel} (${basisLabel})  |  GSA: ${gsaLabel}  |  Status: ${reportStatusFilter}  |  Guests: ${monthlyReportTotals.guests}  |  Follow-Ups: ${monthlyReportTotals.doneSlots}/${monthlyReportTotals.totalSlots} (${completionPct}%)  |  Generated: ${formatResortDate(todayIso)}`,
+      12,
+      32.5
+    );
+
+    // 1. GSA Monthly Performance Summary Table
+    doc.setFontSize(9.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(0, 105, 105);
+    doc.text('GSA Monthly Summary (Based on Stay Dates)', 12, 39.5);
+
+    autoTable(doc, {
+      startY: 41.5,
+      margin: { left: 12, right: 12 },
+      head: [[
+        'GSA Name',
+        'Total Guests',
+        `Nights in ${monthLabel}`,
+        'Contacts Taken',
+        'Follow-Ups Done / Total',
+        'Overdue',
+        'Completion %',
+      ]],
+      body: [
+        ...monthlyGsaSummary.map((row) => {
+          const pct = row.totalSlots > 0 ? Math.round((row.doneSlots / row.totalSlots) * 100) : 0;
+          return [
+            row.gsaName,
+            String(row.guests),
+            String(row.nightsInMonth),
+            `${row.contactsTaken} / ${row.guests}`,
+            `${row.doneSlots} / ${row.totalSlots}`,
+            String(row.overdueSlots),
+            `${pct}%`,
+          ];
+        }),
+        ...(monthlyGsaSummary.length > 1
+          ? [[
+              { content: 'TOTAL', styles: { fontStyle: 'bold', fillColor: [240, 249, 249] } },
+              { content: String(monthlyReportTotals.guests), styles: { fontStyle: 'bold', fillColor: [240, 249, 249] } },
+              { content: String(monthlyReportTotals.nightsInMonth), styles: { fontStyle: 'bold', fillColor: [240, 249, 249] } },
+              { content: `${monthlyReportTotals.contactsTaken} / ${monthlyReportTotals.guests}`, styles: { fontStyle: 'bold', fillColor: [240, 249, 249] } },
+              { content: `${monthlyReportTotals.doneSlots} / ${monthlyReportTotals.totalSlots}`, styles: { fontStyle: 'bold', fillColor: [240, 249, 249] } },
+              { content: String(monthlyReportTotals.overdueSlots), styles: { fontStyle: 'bold', fillColor: [240, 249, 249] } },
+              { content: `${completionPct}%`, styles: { fontStyle: 'bold', fillColor: [240, 249, 249] } },
+            ]]
+          : []),
+      ],
+      headStyles: { fillColor: [0, 139, 139], fontSize: 8 },
+      styles: { fontSize: 7.5, cellPadding: 2 },
+    });
+
+    const afterSummaryY = (doc as any).lastAutoTable?.finalY ? (doc as any).lastAutoTable.finalY + 7 : 80;
+
+    // 2. Detailed Guest Breakdown grouped under each GSA
+    const formatSlotCell = (entry?: FollowUpEntry | null) => {
+      if (!entry) return `N/A (<=${activeIntervals.longStayThresholdDays} nights)`;
+      const status = entry.done
+        ? 'DONE'
+        : entry.date < todayIso
+          ? 'OVERDUE'
+          : entry.date === todayIso
+            ? 'DUE TODAY'
+            : 'SCHEDULED';
+      const remarks = entry.remarks ? `\n${entry.remarks}` : '';
+      return `${formatResortDate(entry.date)} [${status}]${remarks}`;
+    };
+
+    const groupedMap = new Map<string, GuestFollowUp[]>();
+    monthlyReportRecords.forEach((record) => {
+      const gsa = (record.assignedGsaName || 'Unassigned').trim() || 'Unassigned';
+      const existing = groupedMap.get(gsa);
+      if (existing) existing.push(record);
+      else groupedMap.set(gsa, [record]);
+    });
+
+    const sortedGroups = Array.from(groupedMap.entries()).sort(([a], [b]) => {
+      if (a === 'Unassigned') return 1;
+      if (b === 'Unassigned') return -1;
+      return a.localeCompare(b);
+    });
+
+    const detailBody: any[] = [];
+    sortedGroups.forEach(([gsaName, groupRecords]) => {
+      detailBody.push([
+        {
+          content: `GSA: ${gsaName}  (${groupRecords.length} ${groupRecords.length === 1 ? 'Guest' : 'Guests'})`,
+          colSpan: 10,
+          styles: {
+            fillColor: [228, 243, 243],
+            textColor: [0, 105, 105],
+            fontStyle: 'bold',
+            fontSize: 8.5,
+            cellPadding: { top: 3, bottom: 3, left: 3, right: 3 },
+          },
+        },
+      ]);
+
+      const sortedGuests = [...groupRecords].sort((a, b) => {
+        const arrCmp = a.arrivalDate.localeCompare(b.arrivalDate);
+        if (arrCmp !== 0) return arrCmp;
+        return (a.roomNumber || '').localeCompare(b.roomNumber || '', undefined, { numeric: true });
+      });
+
+      sortedGuests.forEach((r) => {
+        const schedule = computeFollowUpSchedule(r.arrivalDate, r.departureDate, activeIntervals);
+        const guestStatus = getGuestStayStatus(r.arrivalDate, r.departureDate, todayIso);
+        const nightsInMonth = getNightsInMonth(r.arrivalDate, r.departureDate);
+        const isArrivalToday = r.arrivalDate === todayIso;
+        const isDepartureToday = r.departureDate === todayIso;
+
+        const rowFill: [number, number, number] | undefined = isDepartureToday
+          ? [254, 243, 199]
+          : isArrivalToday
+            ? [219, 234, 254]
+            : undefined;
+
+        const statusLabel =
+          isArrivalToday && isDepartureToday
+            ? 'Arrival / Departure'
+            : isDepartureToday
+              ? 'Departure (Due-Out)'
+              : isArrivalToday
+                ? 'Arrival'
+                : guestStatus;
+
+        const statusTextColor: [number, number, number] | undefined = isDepartureToday
+          ? [180, 83, 9]
+          : isArrivalToday
+            ? [29, 78, 216]
+            : undefined;
+
+        const cellWithHighlight = (content: string, extraStyles?: Record<string, any>) => {
+          if (!rowFill && !extraStyles) return content;
+          return {
+            content,
+            styles: {
+              ...(rowFill ? { fillColor: rowFill } : {}),
+              ...(extraStyles || {}),
+            },
+          };
+        };
+
+        detailBody.push([
+          cellWithHighlight(r.roomNumber || '-', isArrivalToday || isDepartureToday ? { fontStyle: 'bold' } : undefined),
+          cellWithHighlight(r.roomMove?.trim() || '-'),
+          cellWithHighlight(r.guestName, isArrivalToday || isDepartureToday ? { fontStyle: 'bold' } : undefined),
+          cellWithHighlight(statusLabel, statusTextColor ? { textColor: statusTextColor, fontStyle: 'bold' } : undefined),
+          cellWithHighlight(
+            `${formatResortDate(r.arrivalDate)} to ${formatResortDate(r.departureDate)}\n(${schedule.stayDays}n total · ${nightsInMonth}n in month)`
+          ),
+          cellWithHighlight(r.contactsTaken ? 'Yes' : 'No'),
+          cellWithHighlight(r.remarks?.trim() || '-'),
+          cellWithHighlight(formatSlotCell(r.followUp1)),
+          cellWithHighlight(
+            schedule.isShortStay ? 'N/A (<=3 nights)' : formatSlotCell(r.followUp2)
+          ),
+          cellWithHighlight(
+            schedule.isLongStay
+              ? formatSlotCell(r.followUp3)
+              : schedule.isShortStay
+                ? 'N/A (<=3 nights)'
+                : `N/A (<=${activeIntervals.longStayThresholdDays} nights)`
+          ),
+        ]);
+      });
+    });
+
+    doc.setFontSize(9.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(0, 105, 105);
+    doc.text('Guest Stay & Follow-Up Details by GSA', 12, afterSummaryY);
+
+    autoTable(doc, {
+      startY: afterSummaryY + 2,
+      margin: { left: 12, right: 12 },
+      head: [[
+        'Room',
+        'Room Move',
+        'Guest Name',
+        'Status',
+        'Stay Period',
+        'Contacts',
+        'Remarks',
+        `Follow-Up 1 (+${activeIntervals.firstFollowUpDaysAfterArrival}d)`,
+        'Follow-Up 2',
+        `Follow-Up 3 (-${activeIntervals.preDepartureDaysBefore}d Dep)`,
+      ]],
+      body: detailBody,
+      headStyles: { fillColor: [0, 139, 139], fontSize: 7.5 },
+      styles: { fontSize: 7, cellPadding: 2, valign: 'top' },
+      columnStyles: {
+        0: { cellWidth: 15 },
+        1: { cellWidth: 18 },
+        2: { cellWidth: 34 },
+        3: { cellWidth: 20 },
+        4: { cellWidth: 33 },
+        5: { cellWidth: 16 },
+        6: { cellWidth: 33 },
+        7: { cellWidth: 34 },
+        8: { cellWidth: 35 },
+        9: { cellWidth: 35 },
+      },
+    });
+
+    const safeGsa = gsaLabel.replace(/[^a-z0-9]+/gi, '_');
+    doc.save(`Monthly_Follow_Up_Report_${reportMonthKey}_${safeGsa}.pdf`);
+  };
+
+  const handleDownloadMonthlyExcel = () => {
+    if (monthlyReportRecords.length === 0) return;
+    const monthLabel = formatMonthLabel(reportMonthKey);
+    const gsaLabel = getReportGsaLabel();
+
+    const summaryRows = monthlyGsaSummary.map((row) => ({
+      'GSA Name': row.gsaName,
+      'Total Guests': row.guests,
+      [`Nights in ${monthLabel}`]: row.nightsInMonth,
+      'Contacts Taken': row.contactsTaken,
+      'Follow-Ups Done': row.doneSlots,
+      'Total Follow-Ups': row.totalSlots,
+      'Overdue Follow-Ups': row.overdueSlots,
+      'Completion %': row.totalSlots > 0 ? `${Math.round((row.doneSlots / row.totalSlots) * 100)}%` : '0%',
+    }));
+
+    const detailRows = monthlyReportRecords.map((r) => {
+      const schedule = computeFollowUpSchedule(r.arrivalDate, r.departureDate, activeIntervals);
+      const guestStatus = getGuestStayStatus(r.arrivalDate, r.departureDate, todayIso);
+      const nightsInMonth = getNightsInMonth(r.arrivalDate, r.departureDate);
+      const formatSlotExcel = (entry?: FollowUpEntry | null) => {
+        if (!entry) return 'N/A';
+        const st = entry.done ? 'DONE' : entry.date < todayIso ? 'OVERDUE' : entry.date === todayIso ? 'DUE TODAY' : 'SCHEDULED';
+        return `${formatResortDate(entry.date)} (${st})${entry.remarks ? ` - ${entry.remarks}` : ''}`;
+      };
+      return {
+        'Assigned GSA': r.assignedGsaName || 'Unassigned',
+        'Room': r.roomNumber || '-',
+        'Room Move': r.roomMove || '-',
+        'Guest Name': r.guestName,
+        'Stay Status': guestStatus,
+        'Arrival Date': formatResortDate(r.arrivalDate),
+        'Departure Date': formatResortDate(r.departureDate),
+        'Total Stay Nights': schedule.stayDays,
+        [`Nights in ${monthLabel}`]: nightsInMonth,
+        'Contacts Taken': r.contactsTaken ? 'Yes' : 'No',
+        'Guest Remarks': r.remarks || '-',
+        'Follow-Up 1': formatSlotExcel(r.followUp1),
+        'Follow-Up 2': schedule.isShortStay ? 'N/A (<=3 nights)' : formatSlotExcel(r.followUp2),
+        'Follow-Up 3': schedule.isLongStay
+          ? formatSlotExcel(r.followUp3)
+          : schedule.isShortStay
+            ? 'N/A (<=3 nights)'
+            : 'N/A',
+      };
+    });
+
+    const wb = XLSX.utils.book_new();
+    const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
+    const wsDetails = XLSX.utils.json_to_sheet(detailRows);
+    XLSX.utils.book_append_sheet(wb, wsSummary, 'GSA Summary');
+    XLSX.utils.book_append_sheet(wb, wsDetails, 'Guest Details');
+
+    const safeGsa = gsaLabel.replace(/[^a-z0-9]+/gi, '_');
+    XLSX.writeFile(wb, `Monthly_Follow_Up_Report_${reportMonthKey}_${safeGsa}.xlsx`);
+  };
+
   return (
     <div className="space-y-6 animate-fade-in max-w-6xl mx-auto pb-8">
       {/* Header */}
@@ -1419,7 +1927,7 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
             Follow Up Tracker
           </h2>
           <p className="text-gray-500 text-sm mt-0.5">
-            Scheduled guest check-ins · ≤{activeIntervals.longStayThresholdDays} nights: {formatFirstFollowUpLabel(activeIntervals.firstFollowUpDaysAfterArrival)} &amp; {formatPreDepLabel(activeIntervals.preDepartureDaysBefore)} · &gt;{activeIntervals.longStayThresholdDays} nights: {formatFirstFollowUpLabel(activeIntervals.firstFollowUpDaysAfterArrival)}, {formatSecondFollowUpLabel(activeIntervals)} &amp; {formatPreDepLabel(activeIntervals.preDepartureDaysBefore)}
+            Scheduled guest check-ins · ≤3 nights: 1 follow-up (2nd day) · 4–{activeIntervals.longStayThresholdDays} nights: {formatFirstFollowUpLabel(activeIntervals.firstFollowUpDaysAfterArrival)} &amp; {formatPreDepLabel(activeIntervals.preDepartureDaysBefore)} · &gt;{activeIntervals.longStayThresholdDays} nights: {formatFirstFollowUpLabel(activeIntervals.firstFollowUpDaysAfterArrival)}, {formatSecondFollowUpLabel(activeIntervals)} &amp; {formatPreDepLabel(activeIntervals.preDepartureDaysBefore)}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
@@ -1445,15 +1953,25 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
             </button>
           )}
           {canExportData && (
-            <button
-              type="button"
-              onClick={handleExportPDF}
-              disabled={filteredFollowUps.length === 0}
-              className="flex items-center gap-2 bg-white border border-gray-200 text-gray-700 px-4 py-2.5 rounded-xl font-semibold text-sm hover:bg-gray-50 hover:text-nova-teal transition-colors disabled:opacity-50 whitespace-nowrap"
-            >
-              <FileDown size={18} />
-              Export PDF
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={handleOpenMonthlyReport}
+                className="flex items-center gap-2 bg-white border border-gray-200 text-gray-700 px-3.5 py-2.5 rounded-xl font-semibold text-sm hover:bg-gray-50 hover:text-nova-teal transition-colors whitespace-nowrap"
+              >
+                <Calendar size={17} />
+                Monthly Report
+              </button>
+              <button
+                type="button"
+                onClick={handleExportPDF}
+                disabled={filteredFollowUps.length === 0}
+                className="flex items-center gap-2 bg-white border border-gray-200 text-gray-700 px-4 py-2.5 rounded-xl font-semibold text-sm hover:bg-gray-50 hover:text-nova-teal transition-colors disabled:opacity-50 whitespace-nowrap"
+              >
+                <FileDown size={18} />
+                Export PDF
+              </button>
+            </>
           )}
           {canManageFollowUps && (
             <button
@@ -1490,8 +2008,8 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
 
       {/* Filter Bar */}
       <div className="bg-white p-4 rounded-xl border border-gray-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1">
-          <div className="relative flex-1 max-w-sm">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1 flex-wrap">
+          <div className="relative flex-1 min-w-[200px] max-w-sm">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
             <input
               type="text"
@@ -1511,7 +2029,7 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
                 id="gsa-filter"
                 value={effectiveGsaFilter}
                 onChange={(e) => setSelectedGsaFilter(e.target.value)}
-                className="px-3 py-2 border border-gray-200 rounded-lg text-sm font-medium text-gray-800 bg-white focus:outline-none focus:border-nova-teal min-w-[170px]"
+                className="px-3 py-2 border border-gray-200 rounded-lg text-sm font-medium text-gray-800 bg-white focus:outline-none focus:border-nova-teal min-w-[165px]"
               >
                 <option value="All">All GSAs</option>
                 <option value="MY_GUESTS">My Guests ({currentUser.name})</option>
@@ -1529,7 +2047,7 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
                   value="MY_GUESTS"
                   disabled
                   title="Locked to your assigned guests"
-                  className="px-3 py-2 border border-gray-200 rounded-lg text-sm font-medium text-gray-600 bg-gray-100 cursor-not-allowed min-w-[170px]"
+                  className="px-3 py-2 border border-gray-200 rounded-lg text-sm font-medium text-gray-600 bg-gray-100 cursor-not-allowed min-w-[165px]"
                 >
                   <option value="MY_GUESTS">{currentUser.name} (My Guests)</option>
                 </select>
@@ -1621,7 +2139,7 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
                       <span>Departure: {formatResortDate(record.departureDate)}</span>
                       <span aria-hidden="true">·</span>
                       <span>
-                        {schedule.stayDays} {schedule.stayDays === 1 ? 'night' : 'nights'} ({schedule.isLongStay ? '3 follow-ups' : '2 follow-ups'})
+                        {schedule.stayDays} {schedule.stayDays === 1 ? 'night' : 'nights'} ({schedule.followUpCount} {schedule.followUpCount === 1 ? 'follow-up' : 'follow-ups'})
                       </span>
                     </div>
                   </div>
@@ -1704,8 +2222,16 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
                   </p>
                 )}
 
-                {/* Follow-Up Slots Grid (2 slots for <=7 nights, 3 slots for >7 nights) */}
-                <div className={`grid grid-cols-1 gap-3 ${slots.length === 3 ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
+                {/* Follow-Up Slots Grid (1 slot for <=3 nights, 2 slots for 4-7 nights, 3 slots for >7 nights) */}
+                <div
+                  className={`grid grid-cols-1 gap-3 ${
+                    slots.length === 3
+                      ? 'md:grid-cols-3'
+                      : slots.length === 2
+                        ? 'md:grid-cols-2'
+                        : ''
+                  }`}
+                >
                   {slots.map((slot) => (
                     <FollowUpSlotCard
                       key={`${record.id}-${slot.key}-${slot.entry.date}`}
@@ -1856,37 +2382,57 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
                 <p className="text-xs font-semibold text-gray-700 tabular-nums">
                   Auto-Scheduled Follow-Ups · {modalSchedulePreview.stayDays}{' '}
                   {modalSchedulePreview.stayDays === 1 ? 'night' : 'nights'} (
-                  {modalSchedulePreview.isLongStay ? '3 follow-ups' : '2 follow-ups'})
+                  {modalSchedulePreview.followUpCount}{' '}
+                  {modalSchedulePreview.followUpCount === 1 ? 'follow-up' : 'follow-ups'})
                 </p>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-gray-600 tabular-nums">
-                  <div className="bg-white p-2.5 rounded-lg border border-gray-200">
-                    <span className="block font-semibold text-gray-800">
-                      1. {formatFirstFollowUpLabel(activeIntervals.firstFollowUpDaysAfterArrival)}
-                    </span>
-                    <span>{formatResortDate(modalSchedulePreview.followUp1Date)}</span>
-                  </div>
-                  {modalSchedulePreview.isLongStay ? (
+                <div
+                  className={`grid grid-cols-1 gap-2 text-xs text-gray-600 tabular-nums ${
+                    modalSchedulePreview.followUpCount === 3
+                      ? 'sm:grid-cols-3'
+                      : modalSchedulePreview.followUpCount === 2
+                        ? 'sm:grid-cols-2'
+                        : ''
+                  }`}
+                >
+                  {modalSchedulePreview.isShortStay ? (
+                    <div className="bg-white p-2.5 rounded-lg border border-gray-200">
+                      <span className="block font-semibold text-gray-800">
+                        1. 2nd Day of Stay
+                      </span>
+                      <span>{formatResortDate(modalSchedulePreview.followUp1Date)}</span>
+                    </div>
+                  ) : (
                     <>
                       <div className="bg-white p-2.5 rounded-lg border border-gray-200">
                         <span className="block font-semibold text-gray-800">
-                          2. {formatSecondFollowUpLabel(activeIntervals)}
+                          1. {formatFirstFollowUpLabel(activeIntervals.firstFollowUpDaysAfterArrival)}
                         </span>
-                        <span>{formatResortDate(modalSchedulePreview.followUp2Date)}</span>
+                        <span>{formatResortDate(modalSchedulePreview.followUp1Date)}</span>
                       </div>
-                      <div className="bg-white p-2.5 rounded-lg border border-gray-200">
-                        <span className="block font-semibold text-gray-800">
-                          3. {formatPreDepLabel(activeIntervals.preDepartureDaysBefore)}
-                        </span>
-                        <span>{formatResortDate(modalSchedulePreview.followUp3Date)}</span>
-                      </div>
+                      {modalSchedulePreview.isLongStay ? (
+                        <>
+                          <div className="bg-white p-2.5 rounded-lg border border-gray-200">
+                            <span className="block font-semibold text-gray-800">
+                              2. {formatSecondFollowUpLabel(activeIntervals)}
+                            </span>
+                            <span>{formatResortDate(modalSchedulePreview.followUp2Date)}</span>
+                          </div>
+                          <div className="bg-white p-2.5 rounded-lg border border-gray-200">
+                            <span className="block font-semibold text-gray-800">
+                              3. {formatPreDepLabel(activeIntervals.preDepartureDaysBefore)}
+                            </span>
+                            <span>{formatResortDate(modalSchedulePreview.followUp3Date)}</span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="bg-white p-2.5 rounded-lg border border-gray-200">
+                          <span className="block font-semibold text-gray-800">
+                            2. {formatPreDepLabel(activeIntervals.preDepartureDaysBefore)}
+                          </span>
+                          <span>{formatResortDate(modalSchedulePreview.followUp2Date)}</span>
+                        </div>
+                      )}
                     </>
-                  ) : (
-                    <div className="bg-white p-2.5 rounded-lg border border-gray-200">
-                      <span className="block font-semibold text-gray-800">
-                        2. {formatPreDepLabel(activeIntervals.preDepartureDaysBefore)}
-                      </span>
-                      <span>{formatResortDate(modalSchedulePreview.followUp2Date)}</span>
-                    </div>
                   )}
                 </div>
               </div>
@@ -2235,10 +2781,14 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
               <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 space-y-1.5 text-xs text-gray-600 tabular-nums">
                 <p className="font-semibold text-gray-800">Schedule Preview (if arriving {formatResortDate(todayIso)})</p>
                 {(() => {
+                  const briefEx = computeFollowUpSchedule(todayIso, addUtcDays(todayIso, 3), draftIntervals);
                   const shortEx = computeFollowUpSchedule(todayIso, addUtcDays(todayIso, 5), draftIntervals);
                   const longEx = computeFollowUpSchedule(todayIso, addUtcDays(todayIso, 10), draftIntervals);
                   return (
                     <>
+                      <p>
+                        ≤3-night stay: 1st (2nd day) {formatResortDate(briefEx.followUp1Date)}
+                      </p>
                       <p>
                         5-night stay: 1st {formatResortDate(shortEx.followUp1Date)} · Pre-Dep {formatResortDate(shortEx.followUp2Date)}
                       </p>
@@ -2290,6 +2840,259 @@ export const FollowUpTracker: React.FC<FollowUpTrackerProps> = ({
                 </div>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Monthly Report Modal (Based on Stay Dates) */}
+      {isMonthlyReportOpen && canExportData && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
+          <div className="bg-white w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="p-5 border-b border-gray-100 flex items-center justify-between bg-gray-50/70">
+              <div>
+                <h3 className="text-lg font-bold text-gray-900">
+                  Monthly Follow-Up Report (By Stay Dates)
+                </h3>
+                <p className="text-xs text-gray-500">
+                  Generate monthly PDF or Excel reports for each GSA based on guest arrival &amp; departure dates.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsMonthlyReportOpen(false)}
+                className="p-2 text-gray-400 hover:text-gray-600 transition-colors"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4">
+              {/* Report Filter Controls */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-gray-600">Month</label>
+                  <select
+                    value={reportMonthNum}
+                    onChange={(e) => setReportMonthNum(Number(e.target.value))}
+                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white text-gray-900 focus:outline-none focus:border-nova-teal"
+                  >
+                    {[
+                      'January', 'February', 'March', 'April', 'May', 'June',
+                      'July', 'August', 'September', 'October', 'November', 'December',
+                    ].map((name, idx) => (
+                      <option key={name} value={idx + 1}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-gray-600">Year</label>
+                  <select
+                    value={reportYearNum}
+                    onChange={(e) => setReportYearNum(Number(e.target.value))}
+                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white text-gray-900 focus:outline-none focus:border-nova-teal tabular-nums"
+                  >
+                    {reportYearOptions.map((y) => (
+                      <option key={y} value={y}>
+                        {y}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-gray-600">Stay Date Basis</label>
+                  <select
+                    value={reportStayBasis}
+                    onChange={(e) =>
+                      setReportStayBasis(e.target.value as 'overlap' | 'arrival' | 'departure')
+                    }
+                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white text-gray-900 focus:outline-none focus:border-nova-teal"
+                  >
+                    <option value="overlap">Overlapping Month</option>
+                    <option value="arrival">Arrivals in Month</option>
+                    <option value="departure">Departures in Month</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-gray-600">GSA</label>
+                  {canViewAllFollowUps ? (
+                    <select
+                      value={effectiveReportGsaFilter}
+                      onChange={(e) => setReportGsaFilter(e.target.value)}
+                      className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white text-gray-900 focus:outline-none focus:border-nova-teal"
+                    >
+                      <option value="All">All GSAs</option>
+                      <option value="MY_GUESTS">My Guests ({currentUser.name})</option>
+                      <option value="UNASSIGNED">Unassigned</option>
+                      {gsaFilterOptions.map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      readOnly
+                      value={`${currentUser.name} (Locked)`}
+                      className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-gray-100 text-gray-600 cursor-not-allowed"
+                    />
+                  )}
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-gray-600">Guest Status</label>
+                  <select
+                    value={reportStatusFilter}
+                    onChange={(e) =>
+                      setReportStatusFilter(
+                        e.target.value as
+                          | 'All'
+                          | 'In-House'
+                          | 'Checked-Out'
+                          | 'Expected'
+                          | 'Due-Out'
+                          | 'Due Today'
+                          | 'Overdue'
+                          | 'Completed'
+                      )
+                    }
+                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white text-gray-900 focus:outline-none focus:border-nova-teal"
+                  >
+                    <option value="All">All Statuses</option>
+                    <option value="In-House">In-House</option>
+                    <option value="Checked-Out">Checked-Out</option>
+                    <option value="Expected">Expected</option>
+                    <option value="Due-Out">Due-Out</option>
+                    <option value="Due Today">Due Today</option>
+                    <option value="Overdue">Overdue</option>
+                    <option value="Completed">All Follow-Ups Done</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Preview Summary Cards */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3 rounded-xl bg-gray-50 border border-gray-200">
+                  <p className="text-[11px] font-semibold text-gray-500">Matched Guests</p>
+                  <p className="text-xl font-bold text-gray-900 mt-0.5 tabular-nums">
+                    {monthlyReportTotals.guests}
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-gray-50 border border-gray-200">
+                  <p className="text-[11px] font-semibold text-gray-500">
+                    Nights in {formatMonthLabel(reportMonthKey)}
+                  </p>
+                  <p className="text-xl font-bold text-gray-900 mt-0.5 tabular-nums">
+                    {monthlyReportTotals.nightsInMonth}
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-gray-50 border border-gray-200">
+                  <p className="text-[11px] font-semibold text-emerald-700">Follow-Ups Done</p>
+                  <p className="text-xl font-bold text-emerald-700 mt-0.5 tabular-nums">
+                    {monthlyReportTotals.doneSlots}/{monthlyReportTotals.totalSlots}
+                    <span className="text-xs font-semibold ml-1 text-emerald-600">
+                      ({monthlyReportTotals.totalSlots > 0
+                        ? Math.round((monthlyReportTotals.doneSlots / monthlyReportTotals.totalSlots) * 100)
+                        : 0}%)
+                    </span>
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-gray-50 border border-gray-200">
+                  <p className="text-[11px] font-semibold text-nova-teal">Contacts Taken</p>
+                  <p className="text-xl font-bold text-nova-teal mt-0.5 tabular-nums">
+                    {monthlyReportTotals.contactsTaken}/{monthlyReportTotals.guests}
+                  </p>
+                </div>
+              </div>
+
+              {/* Per-GSA Breakdown Preview */}
+              {monthlyGsaSummary.length === 0 ? (
+                <div className="p-8 text-center rounded-xl border border-gray-200 bg-gray-50/50">
+                  <Calendar size={32} className="mx-auto text-gray-300 mb-2" />
+                  <p className="text-sm font-semibold text-gray-700">
+                    No guest stays found for {formatMonthLabel(reportMonthKey)}
+                  </p>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Try changing the month, stay date basis, or GSA filter.
+                  </p>
+                </div>
+              ) : (
+                <div className="border border-gray-200 rounded-xl overflow-x-auto max-h-64">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead className="bg-gray-50 text-gray-600 sticky top-0 border-b border-gray-200">
+                      <tr>
+                        <th className="py-2.5 px-3 font-semibold">GSA Name</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">Guests</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">Nights in Month</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">Contacts Taken</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">Follow-Ups Done</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">Overdue</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">Completion</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {monthlyGsaSummary.map((row) => {
+                        const pct =
+                          row.totalSlots > 0
+                            ? Math.round((row.doneSlots / row.totalSlots) * 100)
+                            : 0;
+                        return (
+                          <tr key={row.gsaName} className="bg-white hover:bg-gray-50/60">
+                            <td className="py-2 px-3 font-semibold text-gray-900">{row.gsaName}</td>
+                            <td className="py-2 px-3 text-right tabular-nums text-gray-700">{row.guests}</td>
+                            <td className="py-2 px-3 text-right tabular-nums text-gray-700">{row.nightsInMonth}</td>
+                            <td className="py-2 px-3 text-right tabular-nums text-gray-700">
+                              {row.contactsTaken} / {row.guests}
+                            </td>
+                            <td className="py-2 px-3 text-right tabular-nums text-emerald-700 font-medium">
+                              {row.doneSlots} / {row.totalSlots}
+                            </td>
+                            <td className="py-2 px-3 text-right tabular-nums text-red-700 font-medium">
+                              {row.overdueSlots}
+                            </td>
+                            <td className="py-2 px-3 text-right tabular-nums font-semibold text-gray-900">
+                              {pct}%
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-3 pt-3 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => setIsMonthlyReportOpen(false)}
+                  className="px-4 py-2 text-sm font-semibold text-gray-600 hover:text-gray-800"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  disabled={monthlyReportRecords.length === 0}
+                  onClick={handleDownloadMonthlyExcel}
+                  className="inline-flex items-center gap-2 bg-white border border-gray-200 text-gray-700 px-4 py-2 rounded-xl text-sm font-semibold hover:bg-gray-50 hover:text-nova-teal transition-colors disabled:opacity-50"
+                >
+                  <FileSpreadsheet size={16} />
+                  Download Excel
+                </button>
+                <button
+                  type="button"
+                  disabled={monthlyReportRecords.length === 0}
+                  onClick={handleDownloadMonthlyPdf}
+                  className="inline-flex items-center gap-2 bg-nova-teal text-white px-5 py-2 rounded-xl text-sm font-semibold hover:bg-teal-700 transition-colors disabled:opacity-50"
+                >
+                  <FileDown size={16} />
+                  Download Monthly PDF
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

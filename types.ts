@@ -110,6 +110,8 @@ export interface AppConfig {
   loginBgUrl: string;
   loginFont: LoginFont;
   supportMessage: string;
+  ribbonEnabled?: boolean;
+  ribbonText?: string;
 }
 
 // Guest Request Types

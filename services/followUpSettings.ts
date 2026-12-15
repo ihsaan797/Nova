@@ -88,15 +88,18 @@ export const normalizeFollowUpIntervals = (
 
 export interface FollowUpScheduleResult {
   stayDays: number;
+  followUpCount: 1 | 2 | 3;
+  isShortStay: boolean;
   isLongStay: boolean;
   followUp1Date: string;
-  followUp2Date: string;
+  followUp2Date: string | null;
   followUp3Date: string | null;
 }
 
 /**
  * Computes follow-up dates from arrival & departure dates using the active intervals config:
- * - Guests staying <= longStayThresholdDays (default 7): 2 follow-ups (1st after arrival, pre-departure)
+ * - Guests staying <= 3 nights: 1 follow-up on their 2nd day (arrival + 1 day)
+ * - Guests staying 4 to longStayThresholdDays (default 7): 2 follow-ups (1st after arrival, pre-departure)
  * - Guests staying > longStayThresholdDays: 3 follow-ups (1st after arrival, mid-stay/2nd interval, pre-departure)
  */
 export const computeFollowUpSchedule = (
@@ -110,14 +113,31 @@ export const computeFollowUpSchedule = (
   if (arrMs === null || depMs === null) {
     return {
       stayDays: 1,
+      followUpCount: 1,
+      isShortStay: true,
       isLongStay: false,
       followUp1Date: arrivalDate,
-      followUp2Date: departureDate,
+      followUp2Date: null,
       followUp3Date: null,
     };
   }
 
-  const stayDays = Math.max(1, Math.round((depMs - arrMs) / MS_PER_DAY));
+  const rawNights = Math.round((depMs - arrMs) / MS_PER_DAY);
+  const stayDays = Math.max(1, rawNights);
+
+  if (stayDays <= 3) {
+    const secondDayOffset = rawNights <= 0 ? 0 : 1;
+    return {
+      stayDays,
+      followUpCount: 1,
+      isShortStay: true,
+      isLongStay: false,
+      followUp1Date: addUtcDays(arrivalDate, secondDayOffset),
+      followUp2Date: null,
+      followUp3Date: null,
+    };
+  }
+
   const isLongStay = stayDays > cfg.longStayThresholdDays;
 
   const firstOffset = Math.min(stayDays, Math.max(0, cfg.firstFollowUpDaysAfterArrival));
@@ -134,6 +154,8 @@ export const computeFollowUpSchedule = (
     const followUp2Date = addUtcDays(arrivalDate, midOffset);
     return {
       stayDays,
+      followUpCount: 3,
+      isShortStay: false,
       isLongStay: true,
       followUp1Date,
       followUp2Date,
@@ -143,6 +165,8 @@ export const computeFollowUpSchedule = (
 
   return {
     stayDays,
+    followUpCount: 2,
+    isShortStay: false,
     isLongStay: false,
     followUp1Date,
     followUp2Date: preDepartureDate,

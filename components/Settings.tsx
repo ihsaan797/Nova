@@ -15,6 +15,8 @@ export const Settings: React.FC<SettingsProps> = ({ userRole, canEditSettings, c
   const [loginBgUrl, setLoginBgUrl] = useState(config.loginBgUrl || '');
   const [loginFont, setLoginFont] = useState<LoginFont>(config.loginFont || 'Righteous');
   const [supportMessage, setSupportMessage] = useState(config.supportMessage || '');
+  const [ribbonEnabled, setRibbonEnabled] = useState(Boolean(config.ribbonEnabled));
+  const [ribbonText, setRibbonText] = useState(config.ribbonText || '');
   const [isSaved, setIsSaved] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const logoInputRef = useRef<HTMLInputElement>(null);
@@ -27,6 +29,8 @@ export const Settings: React.FC<SettingsProps> = ({ userRole, canEditSettings, c
     setLoginBgUrl(config.loginBgUrl || '');
     setLoginFont(config.loginFont || 'Righteous');
     setSupportMessage(config.supportMessage || '');
+    setRibbonEnabled(Boolean(config.ribbonEnabled));
+    setRibbonText(config.ribbonText || '');
   }, [config]);
 
   const canEdit = canEditSettings !== undefined 
@@ -43,7 +47,9 @@ export const Settings: React.FC<SettingsProps> = ({ userRole, canEditSettings, c
       logoUrl,
       loginBgUrl,
       loginFont,
-      supportMessage
+      supportMessage,
+      ribbonEnabled,
+      ribbonText
     });
     setIsSaving(false);
     
@@ -177,6 +183,35 @@ export const Settings: React.FC<SettingsProps> = ({ userRole, canEditSettings, c
                         />
                     </div>
                     <p className="text-xs text-gray-400 mt-2">Visible at the bottom of the sidebar for all users.</p>
+                </div>
+
+                <div className="pt-4 border-t border-gray-100">
+                  <div className="flex items-center justify-between mb-3">
+                    <div>
+                      <label className="block text-sm font-bold text-gray-700">Dashboard Announcement Ribbon</label>
+                      <p className="text-xs text-gray-400">Show an animated notification banner across the top of the main dashboard.</p>
+                    </div>
+                    <label className="relative inline-flex items-center cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={ribbonEnabled}
+                        onChange={(e) => setRibbonEnabled(e.target.checked)}
+                        disabled={!canEdit}
+                        className="sr-only peer"
+                      />
+                      <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-nova-teal"></div>
+                    </label>
+                  </div>
+                  {ribbonEnabled && (
+                    <input
+                      type="text"
+                      value={ribbonText}
+                      onChange={(e) => setRibbonText(e.target.value)}
+                      disabled={!canEdit}
+                      className="w-full p-3 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-nova-teal/50 transition-all disabled:bg-gray-50 text-sm text-blue-600 font-medium"
+                      placeholder="Enter ribbon message or instructions..."
+                    />
+                  )}
                 </div>
 
                 <div>
