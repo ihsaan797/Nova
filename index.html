@@ -90,6 +90,38 @@
       .animate-slide-up {
         animation: slide-up 0.3s ease-out forwards;
       }
+      @keyframes news-ticker {
+        0% { transform: translateX(0%); }
+        100% { transform: translateX(-50%); }
+      }
+      .animate-news-ticker {
+        display: flex;
+        width: max-content;
+        animation: news-ticker 28s linear infinite;
+      }
+      .animate-news-ticker.ticker-slow {
+        animation-duration: 44s;
+      }
+      .animate-news-ticker.ticker-normal {
+        animation-duration: 28s;
+      }
+      .animate-news-ticker.ticker-fast {
+        animation-duration: 15s;
+      }
+      .news-ticker-wrapper:hover .animate-news-ticker {
+        animation-play-state: paused;
+      }
+      @keyframes news-glow {
+        0%, 100% {
+          box-shadow: 0 6px 22px -6px rgba(0, 139, 139, 0.4), inset 0 0 0 1px rgba(45, 212, 191, 0.4);
+        }
+        50% {
+          box-shadow: 0 6px 26px -4px rgba(245, 158, 11, 0.4), inset 0 0 0 1px rgba(251, 191, 36, 0.65);
+        }
+      }
+      .animate-news-glow {
+        animation: news-glow 2.8s ease-in-out infinite;
+      }
     </style>
   <script type="importmap">
 {

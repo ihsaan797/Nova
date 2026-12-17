@@ -6,13 +6,14 @@ import { Login } from './components/Login';
 import { UserManagement } from './components/UserManagement';
 import { ChecklistManagement } from './components/ChecklistManagement';
 import { Settings } from './components/Settings';
+import { AnnouncementManager } from './components/AnnouncementManager';
 import { ChecklistHistory } from './components/ChecklistHistory';
 import { GuestRequests } from './components/GuestRequests';
 import { RepeaterGuests } from './components/RepeaterGuests';
 import { Reports } from './components/Reports';
 import { UserProfile } from './components/UserProfile';
 import { FollowUpTracker } from './components/FollowUpTracker';
-import { ShiftData, ShiftType, TaskCategory, Task, User, UserRole, ShiftAssignment, AppConfig, TaskTemplate, GuestRequest, RepeaterGuest, GuestFollowUp, FollowUpIntervalConfig, UserRightsConfig, UserRightKey } from './types';
+import { ShiftData, ShiftType, TaskCategory, Task, User, UserRole, ShiftAssignment, AppConfig, Announcement, AnnouncementBannerSettings, TaskTemplate, GuestRequest, RepeaterGuest, GuestFollowUp, FollowUpIntervalConfig, UserRightsConfig, UserRightKey } from './types';
 import { Menu, LogOut, Bell, AlertCircle, X, RefreshCw } from 'lucide-react';
 import { supabase } from './services/supabaseClient';
 import { fetchUserRightsConfig, saveUserRightsConfig, hasUserRight, getInitialRightsConfig, getUserDisplayTitle } from './services/permissions';
@@ -23,6 +24,13 @@ import {
   computeFollowUpSchedule,
   getLocalTodayIso,
 } from './services/followUpSettings';
+import {
+  BANNER_STYLE_RECORD_ID,
+  getInitialBannerSettings,
+  normalizeBannerSettings,
+  cacheBannerSettingsLocally,
+  saveBannerSettings,
+} from './services/bannerSettings';
 
 // --- Utils ---
 export const getOperationalDate = () => {
@@ -82,6 +90,8 @@ export const App: React.FC = () => {
     const [notifiedRequestIds, setNotifiedRequestIds] = useState<Set<string>>(new Set());
     const [rightsConfig, setRightsConfig] = useState<UserRightsConfig>(getInitialRightsConfig);
     const [followUpIntervals, setFollowUpIntervals] = useState<FollowUpIntervalConfig>(getInitialFollowUpIntervals);
+    const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+    const [bannerSettings, setBannerSettings] = useState<AnnouncementBannerSettings>(getInitialBannerSettings);
 
     const [currentShift, setCurrentShift] = useState<ShiftData>({
         id: 's1',
@@ -268,21 +278,23 @@ export const App: React.FC = () => {
             const { data: grData, error: grError } = await supabase.from('guest_requests').select('*').order('created_at', { ascending: false });
             if (grError) logFetchIssue("Error fetching guest_requests", grError, silent);
             if (grData) {
-              const mappedGr = grData.map(r => ({
-                id: r.id,
-                roomNumber: r.room_number || '',
-                guestName: r.guest_name || '',
-                category: r.category || 'Other',
-                description: r.description || '',
-                status: r.status || 'Pending',
-                priority: r.priority || 'Medium',
-                createdAt: r.created_at || new Date().toISOString(),
-                updatedAt: r.updated_at || new Date().toISOString(),
-                assignedTo: r.assigned_to,
-                loggedBy: r.logged_by || 'Unknown',
-                remarks: r.remarks,
-                updatedBy: r.updated_by
-              }));
+              const mappedGr: GuestRequest[] = grData
+                .filter((r: any) => r.status !== 'Cancelled')
+                .map((r: any) => ({
+                  id: r.id,
+                  roomNumber: r.room_number || '',
+                  guestName: r.guest_name || '',
+                  category: r.category || 'Other',
+                  description: r.description || '',
+                  status: (r.status === 'Completed' ? 'Completed' : 'Pending') as GuestRequest['status'],
+                  priority: r.priority || 'Medium',
+                  createdAt: r.created_at || new Date().toISOString(),
+                  updatedAt: r.updated_at || new Date().toISOString(),
+                  assignedTo: r.assigned_to,
+                  loggedBy: r.logged_by || 'Unknown',
+                  remarks: r.remarks,
+                  updatedBy: r.updated_by
+                }));
               setGuestRequests(prev => {
                 if (JSON.stringify(prev) === JSON.stringify(mappedGr)) return prev;
                 return mappedGr;
@@ -381,29 +393,66 @@ export const App: React.FC = () => {
             if (settingsError) logFetchIssue("Error fetching settings", settingsError, silent);
             if (settingsData) {
               let parsedSupport = settingsData.support_message || '';
-              let ribbonEnabled = false;
-              let ribbonText = '';
               try {
                 const json = JSON.parse(parsedSupport);
-                if (json && typeof json === 'object') {
+                if (json && typeof json === 'object' && 'supportMessage' in json) {
                   parsedSupport = json.supportMessage || '';
-                  ribbonEnabled = Boolean(json.ribbonEnabled);
-                  ribbonText = json.ribbonText || '';
                 }
               } catch {}
 
-              const newConfig = {
+              const newConfig: AppConfig = {
                 appName: settingsData.app_name || 'The HUB | Nova Maldives',
                 logoUrl: settingsData.logo_url || '',
                 loginBgUrl: settingsData.login_bg_url || '',
                 loginFont: (settingsData.login_font as any) || 'Righteous',
                 supportMessage: parsedSupport,
-                ribbonEnabled,
-                ribbonText,
               };
               setAppConfig(prev => {
                 if (JSON.stringify(prev) === JSON.stringify(newConfig)) return prev;
                 return newConfig;
+              });
+            }
+
+            const { data: annData, error: annError } = await supabase
+              .from('announcements')
+              .select('*')
+              .order('created_at', { ascending: false });
+            if (annError) {
+              const errMsg = String(annError.message || '').toLowerCase();
+              const isMissingTable =
+                annError.code === '42P01' ||
+                annError.code === 'PGRST205' ||
+                errMsg.includes('does not exist') ||
+                errMsg.includes('schema cache');
+              if (!isMissingTable) {
+                logFetchIssue("Error fetching announcements", annError, silent);
+              }
+            } else if (annData) {
+              const styleRow = annData.find((a: any) => String(a.id) === BANNER_STYLE_RECORD_ID);
+              if (styleRow?.message) {
+                try {
+                  const parsedBanner = normalizeBannerSettings(JSON.parse(styleRow.message));
+                  cacheBannerSettingsLocally(parsedBanner);
+                  setBannerSettings(prev => {
+                    if (JSON.stringify(prev) === JSON.stringify(parsedBanner)) return prev;
+                    return parsedBanner;
+                  });
+                } catch {}
+              }
+
+              const mappedAnnouncements: Announcement[] = annData
+                .filter((a: any) => String(a.id) !== BANNER_STYLE_RECORD_ID)
+                .map((a: any) => ({
+                  id: String(a.id),
+                  message: a.message || '',
+                  isActive: a.is_active !== undefined ? Boolean(a.is_active) : true,
+                  createdBy: a.created_by || undefined,
+                  createdAt: a.created_at || new Date().toISOString(),
+                  updatedAt: a.updated_at || new Date().toISOString(),
+                }));
+              setAnnouncements(prev => {
+                if (JSON.stringify(prev) === JSON.stringify(mappedAnnouncements)) return prev;
+                return mappedAnnouncements;
               });
             }
 
@@ -479,7 +528,7 @@ export const App: React.FC = () => {
             const currentNotified = notifiedRequestIdsRef.current;
 
             const newOverdue = currentRequests.filter(req => {
-                if (req.status === 'Completed' || req.status === 'Cancelled') return false;
+                if (req.status === 'Completed') return false;
                 const createdAt = new Date(req.createdAt);
                 return createdAt < tenMinutesAgo && !currentNotified.has(req.id);
             });
@@ -888,6 +937,77 @@ export const App: React.FC = () => {
         }
     };
 
+    const handleAddAnnouncement = async (message: string, isActive: boolean) => {
+        const nowIso = new Date().toISOString();
+        const newId =
+            typeof crypto !== 'undefined' && crypto.randomUUID
+                ? crypto.randomUUID()
+                : `ann-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const createdBy = currentUser?.name || currentUser?.username || 'Admin';
+
+        const dbRow = {
+            id: newId,
+            message: message.trim(),
+            is_active: isActive,
+            created_by: createdBy,
+            created_at: nowIso,
+            updated_at: nowIso,
+        };
+
+        const { error } = await supabase.from('announcements').insert([dbRow]);
+        if (error) throw error;
+
+        setAnnouncements(prev => [
+            {
+                id: newId,
+                message: message.trim(),
+                isActive,
+                createdBy,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+            },
+            ...prev,
+        ]);
+    };
+
+    const handleUpdateAnnouncement = async (
+        id: string,
+        updates: Partial<Pick<Announcement, 'message' | 'isActive'>>
+    ) => {
+        const nowIso = new Date().toISOString();
+        const dbUpdates: Record<string, any> = { updated_at: nowIso };
+        if (updates.message !== undefined) dbUpdates.message = updates.message.trim();
+        if (updates.isActive !== undefined) dbUpdates.is_active = Boolean(updates.isActive);
+
+        const { error } = await supabase.from('announcements').update(dbUpdates).eq('id', id);
+        if (error) throw error;
+
+        setAnnouncements(prev =>
+            prev.map(item =>
+                item.id === id
+                    ? {
+                        ...item,
+                        ...(updates.message !== undefined ? { message: updates.message.trim() } : {}),
+                        ...(updates.isActive !== undefined ? { isActive: Boolean(updates.isActive) } : {}),
+                        updatedAt: nowIso,
+                      }
+                    : item
+            )
+        );
+    };
+
+    const handleDeleteAnnouncement = async (id: string) => {
+        const { error } = await supabase.from('announcements').delete().eq('id', id);
+        if (error) throw error;
+        setAnnouncements(prev => prev.filter(item => item.id !== id));
+    };
+
+    const handleSaveBannerSettings = async (nextSettings: AnnouncementBannerSettings) => {
+        const updatedBy = currentUser?.name || currentUser?.username || 'Admin';
+        const saved = await saveBannerSettings(nextSettings, updatedBy);
+        setBannerSettings(saved);
+    };
+
     const handleBulkImportFollowUps = async (
         payloads: Omit<GuestFollowUp, 'id' | 'createdAt' | 'updatedAt'>[]
     ) => {
@@ -1176,6 +1296,7 @@ export const App: React.FC = () => {
                             'reports': 'view_reports',
                             'checklist-management': 'view_checklist_management',
                             'users': 'view_user_management',
+                            'announcements': 'view_announcements',
                             'settings': 'view_settings',
                         };
 
@@ -1201,7 +1322,7 @@ export const App: React.FC = () => {
                         }
 
                         switch(currentView) {
-                            case 'dashboard': return <Dashboard currentShift={currentShift} startNewShift={()=>{}} openChecklist={() => setCurrentView('checklist')} users={users} currentUser={currentUser} availableShifts={shiftTypes} guestRequests={guestRequests} onShiftTypeChange={(t) => handleShiftTypeChange(t)} onOpenView={(view) => setCurrentView(view)} isSyncing={isSyncing} isLiveSync={isLiveSyncEnabled} onToggleLiveSync={toggleLiveSync} lastUpdated={lastUpdated} onRefresh={fetchAllData} appConfig={appConfig} />;
+                            case 'dashboard': return <Dashboard currentShift={currentShift} startNewShift={()=>{}} openChecklist={() => setCurrentView('checklist')} users={users} currentUser={currentUser} availableShifts={shiftTypes} guestRequests={guestRequests} onShiftTypeChange={(t) => handleShiftTypeChange(t)} onOpenView={(view) => setCurrentView(view)} isSyncing={isSyncing} isLiveSync={isLiveSyncEnabled} onToggleLiveSync={toggleLiveSync} lastUpdated={lastUpdated} onRefresh={fetchAllData} appConfig={appConfig} announcements={announcements} bannerSettings={bannerSettings} />;
                             case 'repeater-guests': return (
                                 <RepeaterGuests 
                                     guests={repeaterGuests} 
@@ -1264,6 +1385,7 @@ export const App: React.FC = () => {
                             case 'guest-requests': return (
                                 <GuestRequests 
                                     requests={guestRequests} 
+                                    followUps={followUps}
                                     onRequestAdd={handleAddGuestRequest} 
                                     onRequestUpdate={handleUpdateGuestRequest} 
                                     logoUrl={appConfig.logoUrl} 
@@ -1401,27 +1523,40 @@ export const App: React.FC = () => {
                                 onDeleteCategory={handleDeleteCategory}
                               />
                             );
+                            case 'announcements': return (
+                              <AnnouncementManager
+                                announcements={announcements}
+                                bannerSettings={bannerSettings}
+                                userRole={currentUser.role}
+                                canEdit={hasUserRight(currentUser, 'action_manage_announcements', rightsConfig)}
+                                onAddAnnouncement={handleAddAnnouncement}
+                                onUpdateAnnouncement={handleUpdateAnnouncement}
+                                onDeleteAnnouncement={handleDeleteAnnouncement}
+                                onSaveBannerSettings={handleSaveBannerSettings}
+                              />
+                            );
                             case 'settings': return (
                               <Settings
                                 userRole={currentUser.role}
                                 canEditSettings={hasUserRight(currentUser, 'action_manage_settings', rightsConfig)}
                                 config={appConfig}
+                                onOpenAnnouncements={
+                                  hasUserRight(currentUser, 'view_announcements', rightsConfig)
+                                    ? () => setCurrentView('announcements')
+                                    : undefined
+                                }
                                 onSave={async (c) => {
                                   try {
-                                    const supportPayload = JSON.stringify({
-                                      supportMessage: c.supportMessage,
-                                      ribbonEnabled: c.ribbonEnabled,
-                                      ribbonText: c.ribbonText
-                                    });
                                     const { error } = await supabase.from('settings').upsert({
                                       id: 'global',
                                       app_name: c.appName,
                                       logo_url: c.logoUrl,
                                       login_bg_url: c.loginBgUrl,
                                       login_font: c.loginFont,
-                                      support_message: supportPayload,
+                                      support_message: c.supportMessage || '',
                                       updated_at: new Date().toISOString()
                                     }, { onConflict: 'id' });
+
                                     if (error) throw error;
                                     setAppConfig(c);
                                   } catch (err: any) {
@@ -1439,7 +1574,7 @@ export const App: React.FC = () => {
                                 }
                                 setUsers(prev => prev.map(usr => usr.id === u.id ? u : usr)); 
                             }} />;
-                            default: return <Dashboard currentShift={currentShift} startNewShift={()=>{}} openChecklist={() => setCurrentView('checklist')} users={users} currentUser={currentUser} availableShifts={shiftTypes} guestRequests={guestRequests} onShiftTypeChange={(t) => handleShiftTypeChange(t)} onOpenView={(view) => setCurrentView(view)} isSyncing={isSyncing} isLiveSync={isLiveSyncEnabled} onToggleLiveSync={toggleLiveSync} lastUpdated={lastUpdated} onRefresh={fetchAllData} appConfig={appConfig} />;
+                            default: return <Dashboard currentShift={currentShift} startNewShift={()=>{}} openChecklist={() => setCurrentView('checklist')} users={users} currentUser={currentUser} availableShifts={shiftTypes} guestRequests={guestRequests} onShiftTypeChange={(t) => handleShiftTypeChange(t)} onOpenView={(view) => setCurrentView(view)} isSyncing={isSyncing} isLiveSync={isLiveSyncEnabled} onToggleLiveSync={toggleLiveSync} lastUpdated={lastUpdated} onRefresh={fetchAllData} appConfig={appConfig} announcements={announcements} bannerSettings={bannerSettings} />;
                         }
                     })()}
                  </div>

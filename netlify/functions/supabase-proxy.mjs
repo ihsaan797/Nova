@@ -7,6 +7,7 @@ const ALLOWED_TABLES = new Set([
   'repeater_guests',
   'guest_follow_ups',
   'settings',
+  'announcements',
 ]);
 
 const SAFE_FORWARD_HEADERS = [

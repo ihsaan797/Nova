@@ -51,6 +51,7 @@ export type UserRightKey =
   | 'view_reports'
   | 'view_checklist_management'
   | 'view_user_management'
+  | 'view_announcements'
   | 'view_settings'
   // Action Rights
   | 'action_submit_shift'
@@ -63,6 +64,7 @@ export type UserRightKey =
   | 'action_manage_follow_ups'
   | 'action_update_follow_up_remarks'
   | 'action_manage_rights'
+  | 'action_manage_announcements'
   | 'action_manage_settings'
   | 'action_export_data';
 
@@ -110,12 +112,45 @@ export interface AppConfig {
   loginBgUrl: string;
   loginFont: LoginFont;
   supportMessage: string;
-  ribbonEnabled?: boolean;
-  ribbonText?: string;
+}
+
+export interface Announcement {
+  id: string;
+  message: string;
+  isActive: boolean;
+  createdBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type BannerDesignStyle = 'ticker' | 'spotlight' | 'minimal' | 'glass';
+export type BannerColorPreset =
+  | 'nova-amber'
+  | 'teal-ocean'
+  | 'crimson-alert'
+  | 'emerald-resort'
+  | 'royal-indigo'
+  | 'light-sand'
+  | 'custom';
+export type BannerFontSize = 'sm' | 'md' | 'lg';
+export type BannerScrollSpeed = 'slow' | 'normal' | 'fast';
+
+export interface AnnouncementBannerSettings {
+  design: BannerDesignStyle;
+  colorPreset: BannerColorPreset;
+  customBgColor: string;
+  customAccentColor: string;
+  customTextColor: string;
+  fontFamily: LoginFont;
+  fontSize: BannerFontSize;
+  uppercase: boolean;
+  speed: BannerScrollSpeed;
+  badgeLabel: string;
+  showPulse: boolean;
 }
 
 // Guest Request Types
-export type RequestStatus = 'Pending' | 'In Progress' | 'Completed' | 'Cancelled';
+export type RequestStatus = 'Pending' | 'Completed';
 export type RequestPriority = 'Low' | 'Medium' | 'High';
 
 export interface GuestRequest {

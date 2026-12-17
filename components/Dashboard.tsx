@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { ShiftData, ShiftType, User, GuestRequest, AppConfig } from '../types';
-import { CheckCircle2, Clock, AlertCircle, ArrowRight, Sun, CalendarCheck, BarChart3, BellRing, RefreshCw, Wifi, Megaphone } from 'lucide-react';
+import { ShiftData, ShiftType, User, GuestRequest, AppConfig, Announcement, AnnouncementBannerSettings } from '../types';
+import { CheckCircle2, Clock, AlertCircle, ArrowRight, Sun, CalendarCheck, BarChart3, BellRing, RefreshCw, Wifi } from 'lucide-react';
 import { getSmartTaskSuggestion } from '../services/geminiService';
+import { AnnouncementBanner } from './AnnouncementBanner';
 
 interface DashboardProps {
   currentShift: ShiftData;
@@ -19,6 +20,8 @@ interface DashboardProps {
   lastUpdated?: Date;
   onRefresh?: () => void;
   appConfig?: AppConfig;
+  announcements?: Announcement[];
+  bannerSettings?: AnnouncementBannerSettings;
 }
 
 // Helper to format date to dd-mmm-yyyy
@@ -47,7 +50,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onToggleLiveSync,
   lastUpdated = new Date(),
   onRefresh,
-  appConfig
+  appConfig,
+  announcements = [],
+  bannerSettings
 }) => {
   const [suggestion, setSuggestion] = useState<string>("Loading smart suggestion...");
   
@@ -57,9 +62,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   // Guest Request Stats for Today
   const today = new Date().toISOString().split('T')[0];
-  const todayRequests = guestRequests.filter(r => r.createdAt.startsWith(today) && r.status !== 'Cancelled');
+  const todayRequests = guestRequests.filter(r => r.createdAt.startsWith(today));
   
-  const pendingRequests = todayRequests.filter(r => r.status === 'Pending' || r.status === 'In Progress');
+  const pendingRequests = todayRequests.filter(r => r.status === 'Pending');
   const completedRequests = todayRequests.filter(r => r.status === 'Completed');
   
   const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000);
@@ -83,8 +88,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const getStatusColor = (s: string) => {
     switch(s) {
         case 'Completed': return 'bg-green-100 text-green-700';
-        case 'In Progress': return 'bg-blue-100 text-blue-700';
-        case 'Cancelled': return 'bg-gray-100 text-gray-500';
         default: return 'bg-yellow-100 text-yellow-700';
     }
   };
@@ -92,20 +95,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   return (
     <div className="space-y-6 animate-fade-in max-w-6xl mx-auto pb-8">
       
-      {/* Admin Announcement Ribbon */}
-      {appConfig?.ribbonEnabled && appConfig?.ribbonText && (
-        <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-teal-700 via-teal-600 to-emerald-600 text-white shadow-md p-4 flex items-center gap-3 border border-teal-500/30">
-          <div className="flex items-center justify-center bg-white/20 p-2.5 rounded-xl backdrop-blur-sm shrink-0 animate-pulse">
-            <Megaphone size={20} className="text-white" />
-          </div>
-          <div className="flex-1 overflow-hidden">
-            <p className="text-sm font-bold tracking-wide text-white drop-shadow-sm flex items-center gap-2">
-              <span className="inline-block w-2 h-2 rounded-full bg-emerald-300 animate-ping"></span>
-              {appConfig.ribbonText}
-            </p>
-          </div>
-        </div>
-      )}
+      {/* Admin Customizable Announcement Banner */}
+      <AnnouncementBanner announcements={announcements} settings={bannerSettings} />
 
       {/* Header Section */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">

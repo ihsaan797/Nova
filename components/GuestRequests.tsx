@@ -1,12 +1,13 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { GuestRequest, RequestStatus, RequestPriority, User as AppUser } from '../types';
-import { Search, Plus, Clock, CheckCircle2, AlertTriangle, User, BedDouble, Wrench, Utensils, Car, Sparkles, X, Calendar, FileDown, MessageSquare, RotateCcw, Droplets, Coffee, Scissors, Info, Shield } from 'lucide-react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { GuestRequest, GuestFollowUp, RequestStatus, RequestPriority, User as AppUser } from '../types';
+import { Search, Plus, Clock, CheckCircle2, AlertTriangle, User, BedDouble, Wrench, Utensils, Car, Sparkles, X, Calendar, FileDown, MessageSquare, RotateCcw, Droplets, Coffee, Scissors, Info, Shield, UserCheck, Check } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { drawPdfHeader, getCachedPdfLogo, preparePdfLogo } from '../services/pdfLogo';
 
 interface GuestRequestsProps {
   requests: GuestRequest[];
+  followUps?: GuestFollowUp[];
   onRequestAdd: (request: Omit<GuestRequest, 'id' | 'createdAt' | 'updatedAt' | 'loggedBy'>) => void;
   onRequestUpdate: (id: string, updates: Partial<GuestRequest>) => void;
   logoUrl?: string;
@@ -52,6 +53,7 @@ const formatToResortDate = (dateInput: Date | string) => {
 
 export const GuestRequests: React.FC<GuestRequestsProps> = ({ 
   requests, 
+  followUps = [],
   onRequestAdd, 
   onRequestUpdate, 
   logoUrl, 
@@ -76,6 +78,110 @@ export const GuestRequests: React.FC<GuestRequestsProps> = ({
   const [newPriority, setNewPriority] = useState<RequestPriority>('Medium');
   const [newDesc, setNewDesc] = useState('');
 
+  // Follow Up Tracker Pre-fill Picker State
+  const [showFollowUpPicker, setShowFollowUpPicker] = useState(false);
+  const [followUpSearch, setFollowUpSearch] = useState('');
+  const [selectedFollowUpId, setSelectedFollowUpId] = useState<string | null>(null);
+  const [guestAutoFilled, setGuestAutoFilled] = useState(false);
+
+  const followUpOptions = useMemo(() => {
+    const today = getLocalToday();
+    const getStayStatus = (fu: GuestFollowUp): 'In-House' | 'Expected' | 'Checked-Out' => {
+      const arr = fu.arrivalDate?.split('T')[0] || '';
+      const dep = fu.departureDate?.split('T')[0] || '';
+      if (arr && dep) {
+        if (today >= arr && today <= dep) return 'In-House';
+        if (today < arr) return 'Expected';
+        return 'Checked-Out';
+      }
+      return 'In-House';
+    };
+
+    const statusWeight = { 'In-House': 0, 'Expected': 1, 'Checked-Out': 2 };
+
+    return followUps
+      .filter((fu) => fu.guestName?.trim() && fu.roomNumber?.trim())
+      .map((fu) => ({
+        ...fu,
+        effectiveRoom: fu.roomMove?.trim() ? fu.roomMove.trim() : fu.roomNumber.trim(),
+        stayStatus: getStayStatus(fu),
+      }))
+      .sort((a, b) => {
+        const diff = statusWeight[a.stayStatus] - statusWeight[b.stayStatus];
+        if (diff !== 0) return diff;
+        return (b.arrivalDate || '').localeCompare(a.arrivalDate || '');
+      });
+  }, [followUps]);
+
+  const filteredFollowUpOptions = useMemo(() => {
+    const q = followUpSearch.trim().toLowerCase();
+    if (!q) return followUpOptions;
+    return followUpOptions.filter((fu) => {
+      const text = `${fu.roomNumber} ${fu.roomMove || ''} ${fu.effectiveRoom} ${fu.guestName} ${fu.stayStatus}`.toLowerCase();
+      return text.includes(q);
+    });
+  }, [followUpOptions, followUpSearch]);
+
+  const findRoomMatch = (roomInput: string) => {
+    const roomQuery = roomInput.trim().toLowerCase();
+    if (!roomQuery) return null;
+    return (
+      followUpOptions.find(
+        (fu) =>
+          fu.stayStatus === 'In-House' &&
+          (fu.effectiveRoom.toLowerCase() === roomQuery || fu.roomNumber.trim().toLowerCase() === roomQuery)
+      ) ||
+      followUpOptions.find(
+        (fu) =>
+          fu.effectiveRoom.toLowerCase() === roomQuery || fu.roomNumber.trim().toLowerCase() === roomQuery
+      ) ||
+      null
+    );
+  };
+
+  const matchingRoomSuggestion = useMemo(() => {
+    if (selectedFollowUpId) return null;
+    return findRoomMatch(newRoom);
+  }, [newRoom, followUpOptions, selectedFollowUpId]);
+
+  const handleSelectFollowUpGuest = (fu: (typeof followUpOptions)[number]) => {
+    setNewRoom(fu.effectiveRoom);
+    setNewGuest(fu.guestName.trim());
+    setSelectedFollowUpId(fu.id);
+    setGuestAutoFilled(true);
+    setShowFollowUpPicker(false);
+    setFollowUpSearch('');
+  };
+
+  const handleRoomInputChange = (val: string) => {
+    setNewRoom(val);
+    const match = findRoomMatch(val);
+    if (!newGuest.trim() || guestAutoFilled) {
+      if (match) {
+        setNewGuest(match.guestName.trim());
+        setSelectedFollowUpId(match.id);
+        setGuestAutoFilled(true);
+      } else {
+        if (guestAutoFilled) setNewGuest('');
+        setSelectedFollowUpId(null);
+        setGuestAutoFilled(false);
+      }
+    } else if (selectedFollowUpId) {
+      setSelectedFollowUpId(null);
+    }
+  };
+
+  const resetNewRequestModal = () => {
+    setNewRoom('');
+    setNewGuest('');
+    setNewDesc('');
+    setNewPriority('Medium');
+    setSelectedFollowUpId(null);
+    setGuestAutoFilled(false);
+    setFollowUpSearch('');
+    setShowFollowUpPicker(false);
+  };
+
   useEffect(() => {
     if (logoUrl) {
       preparePdfLogo(logoUrl);
@@ -87,7 +193,7 @@ export const GuestRequests: React.FC<GuestRequestsProps> = ({
       // Ensure we have a date part to compare
       const reqDate = req.createdAt ? req.createdAt.split('T')[0] : '';
       const matchesDate = !selectedDate || reqDate === selectedDate;
-      const matchesStatus = filterStatus === 'All' ? req.status !== 'Cancelled' : req.status === filterStatus;
+      const matchesStatus = filterStatus === 'All' ? true : req.status === filterStatus;
       const matchesSearch = 
         req.roomNumber.toLowerCase().includes(searchTerm.toLowerCase()) || 
         req.guestName.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -99,7 +205,7 @@ export const GuestRequests: React.FC<GuestRequestsProps> = ({
 
   // Stats (based on filtered view)
   const pendingCount = filteredRequests.filter(r => r.status === 'Pending').length;
-  const inProgressCount = filteredRequests.filter(r => r.status === 'In Progress').length;
+  const completedCount = filteredRequests.filter(r => r.status === 'Completed').length;
   const highPriorityCount = filteredRequests.filter(r => r.priority === 'High' && r.status !== 'Completed').length;
 
   const getCategoryIcon = (cat: string) => {
@@ -127,8 +233,6 @@ export const GuestRequests: React.FC<GuestRequestsProps> = ({
   const getStatusColor = (s: RequestStatus) => {
       switch(s) {
           case 'Completed': return 'bg-green-100 text-green-700';
-          case 'In Progress': return 'bg-blue-100 text-blue-700';
-          case 'Cancelled': return 'bg-gray-100 text-gray-500';
           default: return 'bg-yellow-100 text-yellow-700';
       }
   };
@@ -147,10 +251,7 @@ export const GuestRequests: React.FC<GuestRequestsProps> = ({
       });
 
       // Reset & Close
-      setNewRoom('');
-      setNewGuest('');
-      setNewDesc('');
-      setNewPriority('Medium');
+      resetNewRequestModal();
       setIsModalOpen(false);
   };
 
@@ -197,7 +298,7 @@ export const GuestRequests: React.FC<GuestRequestsProps> = ({
     doc.roundedRect(14, 43, 269, 14, 2, 2, 'FD');
     doc.setFontSize(10);
     doc.setTextColor(50);
-    doc.text(`Total: ${filteredRequests.length} | Pending: ${pendingCount} | In Progress: ${inProgressCount} | Completed: ${filteredRequests.filter(r => r.status === 'Completed').length}`, 18, 52);
+    doc.text(`Total: ${filteredRequests.length} | Pending: ${pendingCount} | Completed: ${completedCount}`, 18, 52);
 
     // Table
     const tableBody = filteredRequests.map(req => [
@@ -253,7 +354,10 @@ export const GuestRequests: React.FC<GuestRequestsProps> = ({
         </div>
         {canManageRequests && (
           <button 
-              onClick={() => setIsModalOpen(true)}
+              onClick={() => {
+                resetNewRequestModal();
+                setIsModalOpen(true);
+              }}
               className="w-full md:w-auto bg-nova-teal text-white px-4 py-2 rounded-lg font-bold shadow-lg hover:bg-teal-700 transition-all flex items-center justify-center gap-2"
           >
               <Plus size={20} /> New Request
@@ -273,11 +377,11 @@ export const GuestRequests: React.FC<GuestRequestsProps> = ({
           </div>
           <div className="bg-white p-5 rounded-xl border border-gray-100 shadow-sm flex items-center justify-between">
               <div>
-                  <p className="text-sm text-gray-500 font-medium mb-1">In Progress</p>
-                  <h3 className="text-2xl font-bold text-gray-800">{inProgressCount}</h3>
+                  <p className="text-sm text-gray-500 font-medium mb-1">Completed</p>
+                  <h3 className="text-2xl font-bold text-gray-800">{completedCount}</h3>
               </div>
-              <div className="w-10 h-10 rounded-full bg-blue-50 flex items-center justify-center text-blue-600">
-                  <Wrench size={20} />
+              <div className="w-10 h-10 rounded-full bg-green-50 flex items-center justify-center text-green-600">
+                  <CheckCircle2 size={20} />
               </div>
           </div>
           <div className="bg-white p-5 rounded-xl border border-gray-100 shadow-sm flex items-center justify-between">
@@ -345,7 +449,7 @@ export const GuestRequests: React.FC<GuestRequestsProps> = ({
               </div>
 
               <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-                  {(['All', 'Pending', 'In Progress', 'Completed'] as const).map(status => (
+                  {(['All', 'Pending', 'Completed'] as const).map(status => (
                       <button
                         key={status}
                         onClick={() => setFilterStatus(status)}
@@ -414,16 +518,15 @@ export const GuestRequests: React.FC<GuestRequestsProps> = ({
                                 
                                 {canManageRequests && (
                                   <div className="flex items-center bg-gray-50 rounded-lg p-1 border border-gray-100">
-                                      {req.status === 'Pending' && (
+                                      {req.status === 'Completed' ? (
                                           <button 
-                                              onClick={() => setUpdatingRequest({ id: req.id, nextStatus: 'In Progress' })}
-                                              className="p-2 text-blue-600 hover:bg-blue-50 rounded-md transition-colors" 
-                                              title="Start"
+                                              onClick={() => setUpdatingRequest({ id: req.id, nextStatus: 'Pending' })}
+                                              className="p-2 text-amber-600 hover:bg-amber-50 rounded-md transition-colors" 
+                                              title="Reopen as Pending"
                                           >
-                                              <Wrench size={18} />
+                                              <RotateCcw size={18} />
                                           </button>
-                                      )}
-                                      {req.status !== 'Completed' && (
+                                      ) : (
                                           <button 
                                               onClick={() => setUpdatingRequest({ id: req.id, nextStatus: 'Completed' })}
                                               className="p-2 text-green-600 hover:bg-green-50 rounded-md transition-colors" 
@@ -491,11 +594,114 @@ export const GuestRequests: React.FC<GuestRequestsProps> = ({
               <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg overflow-hidden animate-slide-down my-auto">
                   <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50">
                       <h3 className="text-lg font-bold text-gray-800">Log New Guest Request</h3>
-                      <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-gray-600">
+                      <button
+                        onClick={() => {
+                          resetNewRequestModal();
+                          setIsModalOpen(false);
+                        }}
+                        className="text-gray-400 hover:text-gray-600"
+                      >
                           <X size={20} />
                       </button>
                   </div>
                   <form onSubmit={handleSubmit} className="p-6 space-y-4">
+                      {/* Follow Up Tracker Pre-fill Picker */}
+                      {followUpOptions.length > 0 && (
+                        <div className="bg-teal-50/70 border border-teal-200/80 rounded-xl p-3 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 text-xs font-bold text-teal-800">
+                              <UserCheck size={15} className="text-nova-teal shrink-0" />
+                              <span>Pre-fill from Follow Up Tracker</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setShowFollowUpPicker((prev) => !prev)}
+                              className="px-2.5 py-1 rounded-lg bg-white border border-teal-200 text-nova-teal text-xs font-bold hover:bg-teal-50 transition-colors"
+                            >
+                              {showFollowUpPicker ? 'Hide List' : 'Select Guest'}
+                            </button>
+                          </div>
+
+                          {selectedFollowUpId && (
+                            <div className="flex items-center justify-between gap-2 bg-white px-3 py-1.5 rounded-lg border border-teal-200 text-xs">
+                              <span className="text-teal-700 font-semibold flex items-center gap-1.5">
+                                <Check size={13} className="text-emerald-600" />
+                                Pre-filled: Rm {newRoom} — {newGuest}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedFollowUpId(null);
+                                  setGuestAutoFilled(false);
+                                  setNewRoom('');
+                                  setNewGuest('');
+                                }}
+                                className="text-gray-400 hover:text-red-500 font-bold"
+                              >
+                                Clear
+                              </button>
+                            </div>
+                          )}
+
+                          {showFollowUpPicker && (
+                            <div className="space-y-2 pt-1">
+                              <div className="relative">
+                                <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
+                                <input
+                                  type="text"
+                                  value={followUpSearch}
+                                  onChange={(e) => setFollowUpSearch(e.target.value)}
+                                  placeholder="Search follow-up guest by room or name..."
+                                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-teal-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-nova-teal/40 text-gray-800"
+                                />
+                              </div>
+
+                              <div className="max-h-44 overflow-y-auto divide-y divide-gray-100 bg-white rounded-lg border border-teal-100">
+                                {filteredFollowUpOptions.length === 0 ? (
+                                  <p className="p-3 text-center text-xs text-gray-400">
+                                    No matching guests found in Follow Up Tracker.
+                                  </p>
+                                ) : (
+                                  filteredFollowUpOptions.map((fu) => (
+                                    <button
+                                      key={fu.id}
+                                      type="button"
+                                      onClick={() => handleSelectFollowUpGuest(fu)}
+                                      className="w-full text-left px-3 py-2 hover:bg-teal-50/70 transition-colors flex items-center justify-between gap-2"
+                                    >
+                                      <div className="min-w-0">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                          <span className="text-xs font-bold text-gray-900">
+                                            Rm {fu.roomMove?.trim() ? `${fu.roomNumber} → ${fu.roomMove.trim()}` : fu.roomNumber}
+                                          </span>
+                                          <span className="text-xs font-semibold text-gray-700 truncate">
+                                            {fu.guestName}
+                                          </span>
+                                        </div>
+                                        <p className="text-[10px] text-gray-400 mt-0.5">
+                                          {formatToResortDate(fu.arrivalDate)} – {formatToResortDate(fu.departureDate)}
+                                        </p>
+                                      </div>
+                                      <span
+                                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                                          fu.stayStatus === 'In-House'
+                                            ? 'bg-emerald-100 text-emerald-700'
+                                            : fu.stayStatus === 'Expected'
+                                            ? 'bg-blue-100 text-blue-700'
+                                            : 'bg-gray-100 text-gray-500'
+                                        }`}
+                                      >
+                                        {fu.stayStatus}
+                                      </span>
+                                    </button>
+                                  ))
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                           <div>
                               <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Room Number</label>
@@ -505,8 +711,18 @@ export const GuestRequests: React.FC<GuestRequestsProps> = ({
                                   placeholder="e.g. 101"
                                   className="w-full p-2 border border-gray-200 rounded-lg focus:outline-none focus:border-nova-teal text-gray-900 bg-white"
                                   value={newRoom}
-                                  onChange={(e) => setNewRoom(e.target.value)}
+                                  onChange={(e) => handleRoomInputChange(e.target.value)}
                               />
+                              {matchingRoomSuggestion && newGuest.trim().toLowerCase() !== matchingRoomSuggestion.guestName.trim().toLowerCase() && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSelectFollowUpGuest(matchingRoomSuggestion)}
+                                  className="mt-1.5 text-[11px] font-bold text-nova-teal hover:text-teal-700 flex items-center gap-1 text-left"
+                                >
+                                  <UserCheck size={12} className="shrink-0" />
+                                  <span>Use: {matchingRoomSuggestion.guestName} ({matchingRoomSuggestion.stayStatus})</span>
+                                </button>
+                              )}
                           </div>
                           <div>
                               <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Guest Name</label>
@@ -516,7 +732,10 @@ export const GuestRequests: React.FC<GuestRequestsProps> = ({
                                   placeholder="e.g. Mr. Smith"
                                   className="w-full p-2 border border-gray-200 rounded-lg focus:outline-none focus:border-nova-teal text-gray-900 bg-white"
                                   value={newGuest}
-                                  onChange={(e) => setNewGuest(e.target.value)}
+                                  onChange={(e) => {
+                                    setNewGuest(e.target.value);
+                                    setGuestAutoFilled(false);
+                                  }}
                               />
                           </div>
                       </div>
@@ -561,7 +780,10 @@ export const GuestRequests: React.FC<GuestRequestsProps> = ({
                       <div className="pt-2 flex justify-end gap-3">
                           <button 
                               type="button" 
-                              onClick={() => setIsModalOpen(false)}
+                              onClick={() => {
+                                resetNewRequestModal();
+                                setIsModalOpen(false);
+                              }}
                               className="px-4 py-2 text-gray-500 hover:bg-gray-100 rounded-lg text-sm font-medium"
                           >
                               Cancel

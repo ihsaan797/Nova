@@ -64,7 +64,7 @@ export const Reports: React.FC<ReportsProps> = ({ appConfig }) => {
         guestName: r.guest_name || '',
         category: r.category || 'Other',
         description: r.description || '',
-        status: r.status || 'Pending',
+        status: r.status === 'Completed' ? 'Completed' : 'Pending',
         priority: r.priority || 'Medium',
         createdAt: r.created_at || new Date().toISOString(),
         updatedAt: r.updated_at || new Date().toISOString(),
@@ -176,7 +176,6 @@ export const Reports: React.FC<ReportsProps> = ({ appConfig }) => {
     total: reportData.length,
     completed: reportData.filter(r => r.status === 'Completed').length,
     pending: reportData.filter(r => r.status === 'Pending').length,
-    inProgress: reportData.filter(r => r.status === 'In Progress').length,
   };
 
   return (
@@ -314,7 +313,7 @@ export const Reports: React.FC<ReportsProps> = ({ appConfig }) => {
         </div>
       ) : (
         <div className="space-y-6">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-sm">
               <p className="text-xs font-bold text-gray-400 uppercase mb-1">Total Requests</p>
               <p className="text-2xl font-bold text-gray-800">{stats.total}</p>
@@ -326,10 +325,6 @@ export const Reports: React.FC<ReportsProps> = ({ appConfig }) => {
             <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-sm">
               <p className="text-xs font-bold text-yellow-500 uppercase mb-1">Pending</p>
               <p className="text-2xl font-bold text-gray-800">{stats.pending}</p>
-            </div>
-            <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-sm">
-              <p className="text-xs font-bold text-blue-500 uppercase mb-1">In Progress</p>
-              <p className="text-2xl font-bold text-gray-800">{stats.inProgress}</p>
             </div>
           </div>
 
@@ -361,9 +356,7 @@ export const Reports: React.FC<ReportsProps> = ({ appConfig }) => {
                       <td className="px-4 py-3">
                         <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                           req.status === 'Completed' ? 'bg-green-100 text-green-700' :
-                          req.status === 'Pending' ? 'bg-yellow-100 text-yellow-700' :
-                          req.status === 'In Progress' ? 'bg-blue-100 text-blue-700' :
-                          'bg-gray-100 text-gray-500'
+                          'bg-yellow-100 text-yellow-700'
                         }`}>
                           {req.status}
                         </span>

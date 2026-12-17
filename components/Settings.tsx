@@ -1,22 +1,21 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { UserRole, AppConfig, LoginFont } from '../types';
-import { Save, Layout, Image, ShieldAlert, Check, Upload, X, MessageSquare, Loader2, Type } from 'lucide-react';
+import { Save, Layout, Image, ShieldAlert, Check, Upload, X, MessageSquare, Loader2, Type, Megaphone, ArrowRight } from 'lucide-react';
 
 interface SettingsProps {
   userRole?: UserRole;
   canEditSettings?: boolean;
   config: AppConfig;
   onSave: (newConfig: AppConfig) => Promise<void>;
+  onOpenAnnouncements?: () => void;
 }
 
-export const Settings: React.FC<SettingsProps> = ({ userRole, canEditSettings, config, onSave }) => {
+export const Settings: React.FC<SettingsProps> = ({ userRole, canEditSettings, config, onSave, onOpenAnnouncements }) => {
   const [appName, setAppName] = useState(config.appName);
   const [logoUrl, setLogoUrl] = useState(config.logoUrl);
   const [loginBgUrl, setLoginBgUrl] = useState(config.loginBgUrl || '');
   const [loginFont, setLoginFont] = useState<LoginFont>(config.loginFont || 'Righteous');
   const [supportMessage, setSupportMessage] = useState(config.supportMessage || '');
-  const [ribbonEnabled, setRibbonEnabled] = useState(Boolean(config.ribbonEnabled));
-  const [ribbonText, setRibbonText] = useState(config.ribbonText || '');
   const [isSaved, setIsSaved] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const logoInputRef = useRef<HTMLInputElement>(null);
@@ -29,8 +28,6 @@ export const Settings: React.FC<SettingsProps> = ({ userRole, canEditSettings, c
     setLoginBgUrl(config.loginBgUrl || '');
     setLoginFont(config.loginFont || 'Righteous');
     setSupportMessage(config.supportMessage || '');
-    setRibbonEnabled(Boolean(config.ribbonEnabled));
-    setRibbonText(config.ribbonText || '');
   }, [config]);
 
   const canEdit = canEditSettings !== undefined 
@@ -47,9 +44,7 @@ export const Settings: React.FC<SettingsProps> = ({ userRole, canEditSettings, c
       logoUrl,
       loginBgUrl,
       loginFont,
-      supportMessage,
-      ribbonEnabled,
-      ribbonText
+      supportMessage
     });
     setIsSaving(false);
     
@@ -185,34 +180,29 @@ export const Settings: React.FC<SettingsProps> = ({ userRole, canEditSettings, c
                     <p className="text-xs text-gray-400 mt-2">Visible at the bottom of the sidebar for all users.</p>
                 </div>
 
-                <div className="pt-4 border-t border-gray-100">
-                  <div className="flex items-center justify-between mb-3">
-                    <div>
-                      <label className="block text-sm font-bold text-gray-700">Dashboard Announcement Ribbon</label>
-                      <p className="text-xs text-gray-400">Show an animated notification banner across the top of the main dashboard.</p>
+                {onOpenAnnouncements && (
+                  <div className="pt-4 border-t border-gray-100">
+                    <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-teal-50/70 border border-teal-100">
+                      <div className="flex items-center gap-3">
+                        <div className="p-2 rounded-lg bg-nova-teal text-white shrink-0">
+                          <Megaphone size={16} />
+                        </div>
+                        <div>
+                          <p className="text-sm font-bold text-gray-800">Dashboard Announcement Ribbons</p>
+                          <p className="text-xs text-gray-500">Manage live news-banner announcements in the dedicated Announcements manager.</p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={onOpenAnnouncements}
+                        className="px-3.5 py-2 rounded-lg bg-nova-teal text-white text-xs font-bold hover:bg-teal-700 transition-colors flex items-center gap-1.5 shrink-0"
+                      >
+                        <span>Manage</span>
+                        <ArrowRight size={14} />
+                      </button>
                     </div>
-                    <label className="relative inline-flex items-center cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={ribbonEnabled}
-                        onChange={(e) => setRibbonEnabled(e.target.checked)}
-                        disabled={!canEdit}
-                        className="sr-only peer"
-                      />
-                      <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-nova-teal"></div>
-                    </label>
                   </div>
-                  {ribbonEnabled && (
-                    <input
-                      type="text"
-                      value={ribbonText}
-                      onChange={(e) => setRibbonText(e.target.value)}
-                      disabled={!canEdit}
-                      className="w-full p-3 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-nova-teal/50 transition-all disabled:bg-gray-50 text-sm text-blue-600 font-medium"
-                      placeholder="Enter ribbon message or instructions..."
-                    />
-                  )}
-                </div>
+                )}
 
                 <div>
                   <label className="block text-sm font-bold text-gray-700 mb-2">Logo Configuration</label>

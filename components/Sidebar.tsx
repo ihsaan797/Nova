@@ -1,5 +1,5 @@
 import React from 'react';
-import { LayoutDashboard, CheckSquare, History, Settings, LifeBuoy, BarChart3, Users, Briefcase, ListChecks, BellRing, X, ClipboardList, Star, UserCircle, UserCheck } from 'lucide-react';
+import { LayoutDashboard, CheckSquare, History, Settings, LifeBuoy, BarChart3, Users, Briefcase, ListChecks, BellRing, X, ClipboardList, Star, UserCircle, UserCheck, Megaphone } from 'lucide-react';
 import { UserRole, AppConfig, User, UserRightsConfig, UserRightKey } from '../types';
 import { hasUserRight } from '../services/permissions';
 
@@ -42,6 +42,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'reports', label: 'Reports', icon: <BarChart3 size={20} />, requiredRight: 'view_reports' },
     { id: 'checklist-management', label: 'Checklist Manager', icon: <ListChecks size={20} />, requiredRight: 'view_checklist_management' },
     { id: 'users', label: 'Team Management', icon: <Users size={20} />, requiredRight: 'view_user_management' },
+    { id: 'announcements', label: 'Announcements', icon: <Megaphone size={20} />, requiredRight: 'view_announcements' },
     { id: 'settings', label: 'Settings', icon: <Settings size={20} />, requiredRight: 'view_settings' },
     { id: 'profile', label: 'My Profile', icon: <UserCircle size={20} /> }, // Always accessible
   ];

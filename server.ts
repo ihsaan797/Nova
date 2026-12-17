@@ -29,6 +29,7 @@ const ALLOWED_TABLES = new Set([
   'repeater_guests',
   'guest_follow_ups',
   'settings',
+  'announcements',
 ]);
 
 app.use(express.json({ limit: '10mb' }));

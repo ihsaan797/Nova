@@ -64,6 +64,12 @@ export const USER_RIGHTS_DEFINITIONS: UserRightDefinition[] = [
     category: 'Module Access'
   },
   {
+    key: 'view_announcements',
+    label: 'Announcements Module',
+    description: 'Access the Announcement Ribbons module and preview dashboard news banners.',
+    category: 'Module Access'
+  },
+  {
     key: 'view_settings',
     label: 'System Settings Module',
     description: 'Access resort branding, logo, login styling, and system settings.',
@@ -133,6 +139,12 @@ export const USER_RIGHTS_DEFINITIONS: UserRightDefinition[] = [
     key: 'action_manage_rights',
     label: 'Manage User Rights & Accounts',
     description: 'Assign user permissions, manage team members, reset passwords, and toggle accounts.',
+    category: 'Administration'
+  },
+  {
+    key: 'action_manage_announcements',
+    label: 'Manage Announcements & Banner Style',
+    description: 'Create, edit, show/hide, delete announcement ribbons, and customize banner view settings.',
     category: 'Administration'
   },
   {

@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { RepeaterGuest, User as AppUser } from '../types';
-import { Search, Plus, Edit2, Trash2, User, Home, Calendar, Star, MessageSquare, X, Save, Filter, Download, FileText, RotateCcw, Users, Trash } from 'lucide-react';
+import { Search, Plus, Edit2, Trash2, User, Home, Calendar, Star, MessageSquare, X, Save, Filter, FileText, RotateCcw, Users, Trash, History, Check } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { drawPdfHeader, getCachedPdfLogo, preparePdfLogo } from '../services/pdfLogo';
@@ -14,6 +14,20 @@ interface RepeaterGuestsProps {
   logoUrl?: string;
   canManageRepeaters?: boolean;
   canDeleteRepeaters?: boolean;
+}
+
+interface PreviousStayOption {
+  key: string;
+  guestNames: string[];
+  roomNumber: string;
+  arrivalDate: string;
+  departureDate: string;
+  visitCount: number;
+  nextVisitCount: number;
+  lastVisitDate: string;
+  preferences: string;
+  notes: string;
+  statusLabel: RepeaterGuest['status'];
 }
 
 // Helper to calculate status based on dates
@@ -62,6 +76,11 @@ export const RepeaterGuests: React.FC<RepeaterGuestsProps> = ({
   const [editingGuest, setEditingGuest] = useState<RepeaterGuest | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // Previous Stay Selector State (when adding a returning guest)
+  const [previousStaySearch, setPreviousStaySearch] = useState('');
+  const [selectedPreviousStayKey, setSelectedPreviousStayKey] = useState<string | null>(null);
+  const [showPreviousStaysPicker, setShowPreviousStaysPicker] = useState(false);
+
   // Form State
   const [guestNames, setGuestNames] = useState<string[]>(['']);
   const [roomNumber, setRoomNumber] = useState('');
@@ -79,6 +98,50 @@ export const RepeaterGuests: React.FC<RepeaterGuestsProps> = ({
     }
   }, [logoUrl]);
 
+  const previousStayOptions = useMemo<PreviousStayOption[]>(() => {
+    const options: PreviousStayOption[] = [];
+
+    guests.forEach((g) => {
+      const names = (g.guestNames || []).map((n) => n.trim()).filter(Boolean);
+      if (names.length === 0) return;
+      options.push({
+        key: `rg-${g.id}`,
+        guestNames: names,
+        roomNumber: g.roomNumber || '',
+        arrivalDate: g.arrivalDate || '',
+        departureDate: g.departureDate || '',
+        visitCount: g.visitCount || 1,
+        nextVisitCount: (g.visitCount || 1) + 1,
+        lastVisitDate: g.arrivalDate || g.departureDate || '',
+        preferences: g.preferences || '',
+        notes: g.notes || '',
+        statusLabel: calculateStatus(g.arrivalDate, g.departureDate),
+      });
+    });
+
+    return options.sort((a, b) => {
+      const dateA = a.departureDate || a.arrivalDate || '';
+      const dateB = b.departureDate || b.arrivalDate || '';
+      return dateB.localeCompare(dateA);
+    });
+  }, [guests]);
+
+  const filteredPreviousStays = useMemo(() => {
+    const q = previousStaySearch.trim().toLowerCase();
+    if (!q) return previousStayOptions;
+    return previousStayOptions.filter((opt) => {
+      const names = opt.guestNames.join(' ').toLowerCase();
+      const room = opt.roomNumber.toLowerCase();
+      const dates = `${opt.arrivalDate} ${opt.departureDate} ${formatDate(opt.arrivalDate)} ${formatDate(opt.departureDate)}`.toLowerCase();
+      return names.includes(q) || room.includes(q) || dates.includes(q);
+    });
+  }, [previousStayOptions, previousStaySearch]);
+
+  const selectedPreviousStay = useMemo(
+    () => previousStayOptions.find((o) => o.key === selectedPreviousStayKey) || null,
+    [previousStayOptions, selectedPreviousStayKey]
+  );
+
   const resetForm = () => {
     setGuestNames(['']);
     setRoomNumber('');
@@ -90,6 +153,23 @@ export const RepeaterGuests: React.FC<RepeaterGuestsProps> = ({
     setPreferences('');
     setNotes('');
     setEditingGuest(null);
+    setSelectedPreviousStayKey(null);
+    setPreviousStaySearch('');
+    setShowPreviousStaysPicker(false);
+  };
+
+  const handleSelectPreviousStay = (stay: PreviousStayOption) => {
+    setSelectedPreviousStayKey(stay.key);
+    setGuestNames(stay.guestNames.length > 0 ? [...stay.guestNames] : ['']);
+    setRoomNumber('');
+    setRoomMove('');
+    setVisitCount(stay.nextVisitCount);
+    setLastVisitDate(stay.lastVisitDate);
+    setArrivalDate('');
+    setDepartureDate('');
+    setPreferences(stay.preferences);
+    setNotes(stay.notes);
+    setShowPreviousStaysPicker(false);
   };
 
   const handleAddSharer = () => {
@@ -110,11 +190,30 @@ export const RepeaterGuests: React.FC<RepeaterGuestsProps> = ({
 
   const handleOpenAdd = () => {
     resetForm();
+    setShowPreviousStaysPicker(previousStayOptions.length > 0);
+    setIsModalOpen(true);
+  };
+
+  const handleOpenReturnStay = (guest: RepeaterGuest) => {
+    resetForm();
+    const match = previousStayOptions.find((o) => o.key === `rg-${guest.id}`);
+    if (match) {
+      handleSelectPreviousStay(match);
+    } else {
+      setGuestNames(guest.guestNames?.length ? [...guest.guestNames] : ['']);
+      setVisitCount((guest.visitCount || 1) + 1);
+      setLastVisitDate(guest.arrivalDate || guest.departureDate || '');
+      setPreferences(guest.preferences || '');
+      setNotes(guest.notes || '');
+    }
     setIsModalOpen(true);
   };
 
   const handleOpenEdit = (guest: RepeaterGuest) => {
     setEditingGuest(guest);
+    setSelectedPreviousStayKey(null);
+    setPreviousStaySearch('');
+    setShowPreviousStaysPicker(false);
     setGuestNames(guest.guestNames || []);
     setRoomNumber(guest.roomNumber);
     setRoomMove(guest.roomMove || '');
@@ -366,18 +465,30 @@ export const RepeaterGuests: React.FC<RepeaterGuestsProps> = ({
                     </span>
                   </td>
                   <td className="px-6 py-4 text-right">
-                    <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                       {canManageRepeaters && (
-                        <button 
-                          onClick={() => handleOpenEdit(guest)}
-                          className="p-2 text-gray-400 hover:text-nova-teal hover:bg-teal-50 rounded-lg transition-all"
-                          title="Edit Guest"
-                        >
-                          <Edit2 size={16} />
-                        </button>
+                        <>
+                          <button 
+                            type="button"
+                            onClick={() => handleOpenReturnStay(guest)}
+                            className="p-2 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-all"
+                            title="Log return stay from this guest"
+                          >
+                            <History size={16} />
+                          </button>
+                          <button 
+                            type="button"
+                            onClick={() => handleOpenEdit(guest)}
+                            className="p-2 text-gray-400 hover:text-nova-teal hover:bg-teal-50 rounded-lg transition-all"
+                            title="Edit Guest"
+                          >
+                            <Edit2 size={16} />
+                          </button>
+                        </>
                       )}
                       {canDeleteRepeaters && (
                         <button 
+                          type="button"
                           onClick={() => {
                             if(confirm('Are you sure you want to delete this repeater record?')) {
                               onDeleteGuest(guest.id);
@@ -425,6 +536,115 @@ export const RepeaterGuests: React.FC<RepeaterGuestsProps> = ({
             </div>
 
             <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-6">
+              {/* Select from Previous Stays (only when adding a new repeater stay) */}
+              {!editingGuest && previousStayOptions.length > 0 && (
+                <div className="rounded-xl border border-teal-200/80 bg-teal-50/40 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <History size={16} className="text-nova-teal shrink-0" />
+                      <div>
+                        <p className="text-xs font-bold text-gray-800 uppercase tracking-wider">
+                          Select from Previous Stays
+                        </p>
+                        <p className="text-[11px] text-gray-500">
+                          Auto-fill guest names, visit count, last visit date, and preferences from a past stay.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {selectedPreviousStay && (
+                        <button
+                          type="button"
+                          onClick={resetForm}
+                          className="text-xs font-semibold text-gray-500 hover:text-gray-800 px-2 py-1 rounded-lg hover:bg-white transition-colors"
+                        >
+                          Clear
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowPreviousStaysPicker((v) => !v)}
+                        className="text-xs font-bold text-nova-teal hover:underline px-2 py-1"
+                      >
+                        {showPreviousStaysPicker
+                          ? 'Hide List'
+                          : selectedPreviousStay
+                            ? 'Change Stay'
+                            : `Browse Stays (${previousStayOptions.length})`}
+                      </button>
+                    </div>
+                  </div>
+
+                  {selectedPreviousStay && !showPreviousStaysPicker && (
+                    <div className="flex items-center justify-between gap-3 bg-white border border-teal-200 rounded-xl px-3.5 py-2.5 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-bold text-gray-900 truncate flex items-center gap-1.5">
+                          <Check size={14} className="text-emerald-600 shrink-0" />
+                          {selectedPreviousStay.guestNames.join(' & ')}
+                        </p>
+                        <p className="text-[11px] text-gray-500 mt-0.5 tabular-nums">
+                          Previous: {selectedPreviousStay.roomNumber ? `Room ${selectedPreviousStay.roomNumber}` : 'Room TBA'} · {formatDate(selectedPreviousStay.arrivalDate)} to {formatDate(selectedPreviousStay.departureDate)} · Setting Visit #{selectedPreviousStay.nextVisitCount}
+                        </p>
+                      </div>
+                      <span className="text-[11px] font-semibold text-nova-teal shrink-0">
+                        Repeater History
+                      </span>
+                    </div>
+                  )}
+
+                  {showPreviousStaysPicker && (
+                    <div className="space-y-2.5">
+                      <div className="relative">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={15} />
+                        <input
+                          type="text"
+                          value={previousStaySearch}
+                          onChange={(e) => setPreviousStaySearch(e.target.value)}
+                          placeholder="Search previous guest by name, room, or stay date..."
+                          className="w-full pl-9 pr-3 py-2 bg-white border border-gray-200 rounded-lg text-xs focus:outline-none focus:border-nova-teal text-gray-800"
+                        />
+                      </div>
+
+                      <div className="max-h-48 overflow-y-auto rounded-xl border border-gray-200 bg-white divide-y divide-gray-100">
+                        {filteredPreviousStays.length > 0 ? (
+                          filteredPreviousStays.map((stay) => {
+                            const isSelected = stay.key === selectedPreviousStayKey;
+                            return (
+                              <button
+                                key={stay.key}
+                                type="button"
+                                onClick={() => handleSelectPreviousStay(stay)}
+                                className={`w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors ${
+                                  isSelected
+                                    ? 'bg-teal-50/80'
+                                    : 'hover:bg-gray-50'
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-xs font-bold text-gray-900 truncate">
+                                    {stay.guestNames.join(' & ')}
+                                  </p>
+                                  <p className="text-[11px] text-gray-500 mt-0.5 tabular-nums">
+                                    {stay.roomNumber ? `Room ${stay.roomNumber}` : 'Room TBA'} · {formatDate(stay.arrivalDate)} to {formatDate(stay.departureDate)} · {stay.visitCount} {stay.visitCount === 1 ? 'visit' : 'visits'}
+                                  </p>
+                                </div>
+                                <span className="text-[11px] font-bold text-nova-teal shrink-0">
+                                  Select
+                                </span>
+                              </button>
+                            );
+                          })
+                        ) : (
+                          <div className="px-4 py-6 text-center text-xs text-gray-400">
+                            No previous repeater stays match "{previousStaySearch}". Enter details manually below.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 {/* Guest Names / Sharers */}
                 <div className="space-y-3 md:col-span-2">
